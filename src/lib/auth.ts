@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/laundry-domain';
+import { resolveActiveStoreId } from '@/lib/store-access';
 
 export const SESSION_COOKIE = 'laundry_session';
 export const ACTIVE_STORE_COOKIE = 'laundry_active_store';
@@ -64,6 +65,7 @@ export type CurrentUser = {
   isActive: boolean;
   tenantId: number | null;
   tenant: TenantSummary | null;
+  customPermissions: string[];
   isImpersonating?: boolean;
   activeStoreId: number | null;
   activeStore: StoreSummary | null;
@@ -87,6 +89,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
           role: true,
           isActive: true,
           tenantId: true,
+          customPermissions: true,
           tenant: {
             select: {
               id: true,
@@ -115,32 +118,12 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   if (!session || session.expiresAt <= new Date() || !session.user.isActive) return null;
 
   const rawUser = session.user;
-  let effectiveTenantId = rawUser.tenantId;
-  let effectiveTenant: TenantSummary | null = rawUser.tenant;
-  let isImpersonating = false;
+  const effectiveTenantId = rawUser.tenantId;
+  const effectiveTenant: TenantSummary | null = rawUser.tenant;
+  const isImpersonating = false;
 
-  // Check if SUPER_OWNER is impersonating a tenant
-  if (rawUser.role === 'SUPER_OWNER') {
-    const impersonatedId = cookieStore.get(IMPERSONATE_TENANT_COOKIE)?.value;
-    if (impersonatedId && !isNaN(Number(impersonatedId))) {
-      const targetTenant = await prisma.tenant.findUnique({
-        where: { id: Number(impersonatedId) },
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          status: true,
-          trialEndsAt: true,
-          planId: true,
-        },
-      });
-      if (targetTenant) {
-        effectiveTenantId = targetTenant.id;
-        effectiveTenant = targetTenant;
-        isImpersonating = true;
-      }
-    }
-  }
+  // Requirement: Cookie impersonasi hanya berlaku untuk Super Owner dan dinonaktifkan sementara sampai Fase 4
+  // Akan diaktifkan kembali pada Fase 4 bersamaan dengan pembuatan panel Super Owner (/admin).
 
   let accessibleStores: StoreSummary[] = [];
 
@@ -160,27 +143,24 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     });
   }
 
-  // Tentukan activeStoreId berdasarkan cookie
-  const activeStoreVal = cookieStore.get(ACTIVE_STORE_COOKIE)?.value;
-  let activeStoreId: number | null = null;
-
-  if (activeStoreVal === 'all' && rawUser.role === 'SUPER_OWNER' && !effectiveTenantId) {
-    activeStoreId = null;
-  } else if (activeStoreVal && !isNaN(Number(activeStoreVal))) {
-    const requestedId = Number(activeStoreVal);
-    if (accessibleStores.some((s) => s.id === requestedId)) {
-      activeStoreId = requestedId;
-    }
-  }
-
-  // Default fallback: toko pertama jika belum memilih
-  if (activeStoreId === null && accessibleStores.length > 0) {
-    activeStoreId = accessibleStores[0].id;
-  }
+  const activeStoreId = resolveActiveStoreId(
+    { role: rawUser.role, tenantId: effectiveTenantId, stores: accessibleStores },
+    cookieStore.get(ACTIVE_STORE_COOKIE)?.value,
+  );
 
   const activeStore = activeStoreId
     ? accessibleStores.find((s) => s.id === activeStoreId) ?? null
     : null;
+
+  let parsedPermissions: string[] = [];
+  if (rawUser.customPermissions) {
+    try {
+      const parsed = JSON.parse(rawUser.customPermissions);
+      if (Array.isArray(parsed)) parsedPermissions = parsed;
+    } catch {
+      // ignore
+    }
+  }
 
   return {
     id: rawUser.id,
@@ -190,6 +170,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     isActive: rawUser.isActive,
     tenantId: effectiveTenantId,
     tenant: effectiveTenant,
+    customPermissions: parsedPermissions,
     isImpersonating,
     activeStoreId,
     activeStore,

@@ -1,24 +1,32 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { errorResponse, requireApiUser } from '@/lib/api-utils';
+import { errorResponse, requireTenantApiUser } from '@/lib/api-utils';
 import { getBusinessDateRange, todayBusinessDate } from '@/lib/business-date';
+import { hasPermission } from '@/lib/rbac';
 import { prisma } from '@/lib/prisma';
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
+  if (auth.user.tenantId !== null && auth.user.activeStoreId === null) {
+    return NextResponse.json({ error: 'Pilih outlet untuk melihat ringkasan.', code: 'store_required' }, { status: 409 });
+  }
 
   try {
-    const setting = await prisma.appSetting.findFirst({
-      where: { key: 'uncollectedReadyDays' },
-    });
+    const setting = auth.user.tenantId === null
+      ? null
+      : await prisma.appSetting.findFirst({
+        where: { tenantId: auth.tenantId, key: 'uncollectedReadyDays' },
+      });
     const uncollectedReadyDays = Number(setting?.value ?? 7);
     const { start, end } = getBusinessDateRange(todayBusinessDate());
     const now = new Date();
     const uncollectedBefore = new Date(now.getTime() - uncollectedReadyDays * 24 * 60 * 60 * 1000);
 
     const activeStoreId = auth.user.activeStoreId;
-    const isGlobalSuperOwner = auth.user.role === 'SUPER_OWNER' && activeStoreId === null;
+    const isGlobalSuperOwner = auth.user.role === 'SUPER_OWNER' &&
+      auth.user.tenantId === null && activeStoreId === null;
+    const canViewReports = (await hasPermission(auth.user, 'report.view')).allowed;
 
     // Filter store condition
     const storeOrderFilter: Prisma.OrderWhereInput = {};
@@ -92,14 +100,14 @@ export async function GET() {
           createdAt: { gte: start, lt: end },
         },
       }),
-      prisma.payment.groupBy({
+      canViewReports ? prisma.payment.groupBy({
         by: ['method'],
         where: {
           ...storePaymentFilter,
           paidAt: { gte: start, lt: end },
         },
         _sum: { amount: true },
-      }),
+      }) : Promise.resolve([]),
     ]);
 
     const totals = { CASH: 0, TRANSFER: 0, QRIS: 0 };
@@ -160,14 +168,18 @@ export async function GET() {
       };
     }
 
-    return NextResponse.json({
-      actions: { readyUnpaid, overdue, uncollected, uncollectedReadyDays },
-      daily: {
-        date: todayBusinessDate(),
-        orderCount,
+    const daily = {
+      date: todayBusinessDate(),
+      orderCount,
+      ...(canViewReports && {
         paymentTotals: totals,
         totalPaid: totals.CASH + totals.TRANSFER + totals.QRIS,
-      },
+      }),
+    };
+
+    return NextResponse.json({
+      actions: { readyUnpaid, overdue, uncollected, uncollectedReadyDays },
+      daily,
       activeStore: auth.user.activeStore,
       multiStore: multiStoreOverview,
     });

@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { calculateOrderTotals, DomainError, getPaymentStatus, getSpeedPricing } from '@/lib/laundry-domain';
 import { checkMonthlyOrderQuota } from '@/lib/entitlements';
 import { prisma } from '@/lib/prisma';
+import { canAccessStore, getAccessibleStoreIds } from '@/lib/store-access';
 import { createOrderSchema } from '@/lib/laundry-validation';
 
 const orderInclude = Prisma.validator<Prisma.OrderInclude>()({
@@ -27,21 +28,16 @@ const orderInclude = Prisma.validator<Prisma.OrderInclude>()({
 });
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
 
   try {
-    const isGlobalSuperOwner = auth.user.role === 'SUPER_OWNER' && auth.user.activeStoreId === null;
     const where: Prisma.OrderWhereInput = {};
     if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
       where.tenantId = auth.user.tenantId ?? -1;
     }
-    if (auth.user.activeStoreId) {
-      where.storeId = auth.user.activeStoreId;
-    } else if (!isGlobalSuperOwner) {
-      const allowedStoreIds = auth.user.stores.map((s) => s.id);
-      where.storeId = { in: allowedStoreIds };
-    }
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+    if (accessibleStoreIds !== null) where.storeId = { in: accessibleStoreIds };
 
     const orders = await prisma.order.findMany({
       where,
@@ -55,7 +51,10 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'order.create',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, createOrderSchema);
   if (parsed.response) return parsed.response;
@@ -66,10 +65,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Nama dan nomor telepon pelanggan wajib diisi.' }, { status: 400 });
   }
 
+  const tenantId = auth.tenantId;
+  const targetStoreId = input.storeId ?? auth.user.activeStoreId ?? auth.user.stores[0]?.id;
+  if (targetStoreId === undefined || !canAccessStore(auth.user, targetStoreId)) {
+    return NextResponse.json(
+      { error: 'Outlet tidak ditemukan atau tidak dapat diakses.', code: 'store_access_denied' },
+      { status: 403 },
+    );
+  }
+
   try {
     const serviceIds = [...new Set(input.items.map((item) => item.serviceId))];
     const services = await prisma.service.findMany({
-      where: { id: { in: serviceIds }, isActive: true },
+      where: {
+        id: { in: serviceIds },
+        tenantId,
+        isActive: true,
+        OR: [{ storeId: targetStoreId }, { storeId: null }],
+      },
       include: { stages: { orderBy: { position: 'asc' } } },
     });
     if (services.length !== serviceIds.length) {
@@ -78,7 +91,14 @@ export async function POST(request: Request) {
 
     const speedIds = [...new Set(input.items.flatMap((item) => item.speedId ? [item.speedId] : []))];
     const speeds = speedIds.length
-      ? await prisma.laundrySpeed.findMany({ where: { id: { in: speedIds }, isActive: true } })
+      ? await prisma.laundrySpeed.findMany({
+        where: {
+          id: { in: speedIds },
+          tenantId,
+          isActive: true,
+          OR: [{ storeId: targetStoreId }, { storeId: null }],
+        },
+      })
       : [];
     if (speeds.length !== speedIds.length) {
       throw new DomainError('Satu atau beberapa kecepatan tidak ditemukan atau sudah nonaktif.');
@@ -120,35 +140,30 @@ export async function POST(request: Request) {
       throw new DomainError('Pembayaran awal tidak boleh melebihi total tagihan.');
     }
 
-    const targetStoreId = input.storeId ?? auth.user.activeStoreId ?? (auth.user.stores[0]?.id ?? 1);
     const invoiceCode = `INV-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${randomBytes(3).toString('hex').toUpperCase()}`;
     const estimatedDone = new Date(Date.now() + totals.durationHrs * 60 * 60 * 1000);
 
-    const tenantId = auth.user.tenantId;
-    if (tenantId) {
-      const quota = await checkMonthlyOrderQuota(tenantId);
+    const created = await prisma.$transaction(async (transaction) => {
+      const quota = await checkMonthlyOrderQuota(tenantId, transaction);
       if (!quota.allowed) {
         throw new DomainError(
           `Batas kuota order bulanan (${quota.limit}) untuk paket Anda telah tercapai. Silakan upgrade paket untuk membuat pesanan baru.`,
         );
       }
-    }
-    const effectiveTenantId = tenantId ?? 1;
 
-    const created = await prisma.$transaction(async (transaction) => {
       const customer = await transaction.customer.upsert({
         where: {
           tenantId_phone: {
-            tenantId: effectiveTenantId,
+            tenantId,
             phone,
           },
         },
         update: { name },
-        create: { name, phone, storeId: targetStoreId, tenantId: effectiveTenantId },
+        create: { name, phone, storeId: targetStoreId, tenantId },
       });
       const order = await transaction.order.create({
         data: {
-          tenantId: effectiveTenantId,
+          tenantId,
           invoiceCode,
           customerId: customer.id,
           storeId: targetStoreId,
@@ -160,7 +175,7 @@ export async function POST(request: Request) {
           estimatedDone,
           items: {
             create: lines.map((line, index) => ({
-              tenantId: effectiveTenantId,
+              tenantId,
               serviceId: line.service.id,
               serviceName: line.service.name,
               unitCode: line.service.unitCode,
@@ -177,7 +192,7 @@ export async function POST(request: Request) {
       });
       await transaction.orderStatusLog.create({
         data: {
-          tenantId: effectiveTenantId,
+          tenantId,
           orderId: order.id,
           fromStatus: null,
           toStatus: 'RECEIVED',
@@ -188,7 +203,7 @@ export async function POST(request: Request) {
         const method = input.initialPayment?.method ?? input.paymentMethod ?? 'CASH';
         await transaction.payment.create({
           data: {
-            tenantId: effectiveTenantId,
+            tenantId,
             orderId: order.id,
             staffId: auth.user.id,
             amount: requestedInitialPayment,

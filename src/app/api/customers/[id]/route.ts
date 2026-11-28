@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { customerUpdateSchema } from '@/lib/laundry-validation';
 
@@ -8,7 +8,10 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'customer.manage',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, customerUpdateSchema);
   if (parsed.response) return parsed.response;

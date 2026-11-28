@@ -22,7 +22,12 @@ type DashboardData = {
     uncollected: { id: number; invoiceCode: string; updatedAt: string; statusLogs: { changedAt: string }[]; customer: { name: string; phone: string } }[];
     uncollectedReadyDays: number;
   };
-  daily: { date: string; orderCount: number; paymentTotals: { CASH: number; TRANSFER: number; QRIS: number }; totalPaid: number };
+  daily: {
+    date: string;
+    orderCount: number;
+    paymentTotals?: { CASH: number; TRANSFER: number; QRIS: number };
+    totalPaid?: number;
+  };
   activeStore?: { id: number; code: string; name: string } | null;
   multiStore?: {
     isGlobal: boolean;
@@ -313,9 +318,11 @@ export default function DashboardClient() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { label: 'Pesanan diterima', value: String(data.daily.orderCount) },
-            { label: 'Pembayaran masuk', value: money(data.daily.totalPaid) },
-            { label: 'Tunai', value: money(data.daily.paymentTotals.CASH) },
-            { label: 'Transfer / QRIS', value: money(data.daily.paymentTotals.TRANSFER + data.daily.paymentTotals.QRIS) },
+            ...(data.daily.paymentTotals && data.daily.totalPaid !== undefined ? [
+              { label: 'Pembayaran masuk', value: money(data.daily.totalPaid) },
+              { label: 'Tunai', value: money(data.daily.paymentTotals.CASH) },
+              { label: 'Transfer / QRIS', value: money(data.daily.paymentTotals.TRANSFER + data.daily.paymentTotals.QRIS) },
+            ] : []),
           ].map((item) => (
             <div key={item.label} className="rounded-[var(--radius-control)] border border-neutral-200 bg-white p-4 transition-colors dark:border-neutral-800 dark:bg-neutral-900">
               <p className="text-sm text-neutral-600 dark:text-neutral-400">{item.label}</p>

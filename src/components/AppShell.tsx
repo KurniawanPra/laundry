@@ -24,14 +24,15 @@ export function useCurrentUser() {
 const roleLabels = {
   SUPER_OWNER: 'Super Owner',
   OWNER: 'Pemilik Toko',
+  PETUGAS: 'Petugas',
   CASHIER: 'Kasir',
   WASHER: 'Petugas Cuci',
 } as const;
 
 const desktopItems = [
-  { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['SUPER_OWNER', 'OWNER', 'CASHIER', 'WASHER'] },
-  { label: 'Pesanan', href: '/orders', icon: ClipboardList, roles: ['SUPER_OWNER', 'OWNER', 'CASHIER', 'WASHER'] },
-  { label: 'Pelanggan', href: '/customers', icon: Users, roles: ['SUPER_OWNER', 'OWNER', 'CASHIER'] },
+  { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER'] },
+  { label: 'Pesanan', href: '/orders', icon: ClipboardList, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER'] },
+  { label: 'Pelanggan', href: '/customers', icon: Users, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER'] },
   { label: 'Kelola Toko', href: '/stores', icon: Store, roles: ['SUPER_OWNER'] },
   { label: 'Laporan', href: '/reports', icon: BarChart3, roles: ['SUPER_OWNER', 'OWNER', 'CASHIER'] },
   { label: 'Pengaturan', href: '/settings', icon: Settings, roles: ['SUPER_OWNER', 'OWNER'] },

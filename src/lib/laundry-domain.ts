@@ -12,7 +12,7 @@ export const orderStatuses = [
 
 export type OrderStatus = (typeof orderStatuses)[number];
 export type ProductionStage = 'WASHING' | 'DRYING' | 'IRONING';
-export type UserRole = 'SUPER_OWNER' | 'OWNER' | 'CASHIER' | 'WASHER';
+export type UserRole = 'SUPER_OWNER' | 'OWNER' | 'PETUGAS' | 'CASHIER' | 'WASHER';
 export type RateType = 'REGULAR' | 'EXPRESS';
 export type PaymentStatus = 'UNPAID' | 'PARTIAL' | 'PAID';
 

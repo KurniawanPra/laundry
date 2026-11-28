@@ -68,6 +68,7 @@ enum ProductionStage {
 enum UserRole {
   SUPER_OWNER
   OWNER
+  PETUGAS
   CASHIER
   WASHER
 }
@@ -390,6 +391,7 @@ model User {
   email            String           @unique
   passwordHash     String
   role             UserRole
+  customPermissions String?        @db.Text
   isActive         Boolean          @default(true)
   ownedStores      Store[]          @relation("StoreOwner")
   storeMemberships StoreUser[]
@@ -435,7 +437,7 @@ model CashClosure {
   notes          String?  @db.Text
   createdAt      DateTime @default(now())
 
-  @@unique([businessDate, staffId])
+  @@unique([tenantId, businessDate, storeId, staffId])
   @@index([tenantId])
   @@index([storeId])
   @@index([businessDate])

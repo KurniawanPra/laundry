@@ -1,16 +1,20 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
-import { prisma } from '@/lib/prisma';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { speedInputSchema } from '@/lib/laundry-validation';
 
 export async function GET() {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser();
   if (auth.response) return auth.response;
 
   try {
-    const speeds = await prisma.laundrySpeed.findMany({
-      where: auth.user.role === 'OWNER' ? undefined : { isActive: true },
+    const speeds = await auth.scopedPrisma.laundrySpeed.findMany({
+      where: {
+        ...(auth.user.role === 'OWNER' || auth.user.role === 'SUPER_OWNER' ? {} : { isActive: true }),
+        ...(auth.user.activeStoreId !== null && {
+          OR: [{ storeId: auth.user.activeStoreId }, { storeId: null }],
+        }),
+      },
       orderBy: { id: 'asc' },
     });
     return NextResponse.json(speeds);
@@ -20,13 +24,21 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(['OWNER']);
+  const auth = await requireTenantApiUser(['OWNER'], {
+    isWriteOperation: true,
+    permission: 'price.edit',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, speedInputSchema);
   if (parsed.response) return parsed.response;
 
   try {
-    const speed = await prisma.laundrySpeed.create({ data: parsed.data });
+    const speed = await auth.scopedPrisma.laundrySpeed.create({
+      data: {
+        ...parsed.data,
+        storeId: auth.user.activeStoreId ?? null,
+      },
+    });
     return NextResponse.json(speed, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

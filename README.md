@@ -52,7 +52,7 @@ Persyaratan: Node.js/npm, MySQL (misalnya Laragon), dan database `laundry_db`. J
    Copy-Item .env.example .env
    ```
 
-   Buka `.env`, lalu sesuaikan `DATABASE_URL` dengan username dan kata sandi MySQL lokal. Isi `OWNER_NAME`, `OWNER_EMAIL`, dan `OWNER_PASSWORD` untuk akun Pemilik. Kata sandi harus minimal 12 karakter. Jika kata sandi MySQL berisi karakter khusus seperti `@`, `:`, `/`, atau `#`, encode karakter tersebut untuk URL.
+   Buka `.env`, lalu sesuaikan `DATABASE_URL` dengan username dan kata sandi MySQL lokal. Isi `SUPER_OWNER_EMAIL`, `SUPER_OWNER_PASSWORD`, `OWNER_NAME`, `OWNER_EMAIL`, dan `OWNER_PASSWORD` dengan akun yang berbeda; kedua kata sandi minimal 12 karakter. Jika kata sandi MySQL berisi karakter khusus seperti `@`, `:`, `/`, atau `#`, encode karakter tersebut untuk URL.
 
 4. Buat Prisma Client, terapkan migrasi, dan isi data awal:
 
@@ -62,14 +62,18 @@ Persyaratan: Node.js/npm, MySQL (misalnya Laragon), dan database `laundry_db`. J
    npx prisma db seed
    ```
 
-   Seed membuat layanan dan kecepatan awal serta akun Pemilik dari `.env`. Akun dengan email yang sudah ada tidak ditimpa; mengganti kata sandi di `.env` tidak mereset akun tersebut.
+   Seed membuat layanan dan kecepatan awal serta akun Super Owner dan Pemilik dari `.env`. Akun yang sudah ada tidak diubah atau diaktifkan ulang oleh seed; perubahan kata sandi dan status akun dilakukan melalui prosedur pengelolaan akun. Seed tidak lagi membuat akun petugas contoh dengan kata sandi bawaan. Pada database yang pernah memakai seed lama, audit dan rotasi/nonaktifkan akun contoh lama secara manual sebelum produksi.
 
    Migrasi Prisma:
 
    - `20261115003126_init` — skema awal layanan, pelanggan, dan pesanan.
    - `20261115060000_business_workflows` — tambahan alur kerja, pembayaran, akun, dan data operasional secara aditif.
    - `20261115070000_status_undo_marker` — penanda riwayat untuk membedakan perubahan status yang diurungkan.
-   - `20261115092200_laundry_speed_tiers` — master kecepatan dan snapshot nama kecepatan pada item order; data item lama dipetakan ke Reguler/Express.
+   - `20261115092200_laundry_speed_tiers` — master kecepatan dan snapshot nama kecepatan pada item order.
+   - `20261117061509_multi_store_super_owner` — toko dan keanggotaan pengguna.
+   - `20261118182000_saas_multi_tenant_phase2` — tenant, paket, fitur, dan batas data tenant.
+   - `20261118193000_rbac_permissions` — peran tambahan dan izin khusus pengguna.
+   - `20261128140000_cash_closure_outlet_scope` — keunikan tutup kas per tenant, outlet, tanggal, dan petugas.
 
    Migrasi bersifat aditif dan tidak menghapus order lama: status `PENDING` dipetakan ke `QUEUED`, harga item lama disalin sebagai snapshot, dan order lama yang telah lunas diberi catatan pembayaran historis. Gunakan `prisma migrate deploy` untuk menerapkan migrasi; jangan reset database yang berisi data operasional.
 
@@ -132,8 +136,16 @@ npx tsc --noEmit
 npm run build
 ```
 
+Tes integrasi tenant mengubah fixture database bernama `test-tenant-*`. Tes tersebut hanya berjalan jika `TEST_DATABASE_URL` menunjuk ke database MySQL khusus yang disposable; jangan arahkan ke database operasional. Tanpa variabel itu, tes integrasi dilewati dan hanya tes tanpa database yang berjalan.
+
 Kecepatan dikonfigurasi sebagai pengali terhadap tarif dasar dan durasi dasar layanan; nilai tarif serta durasi aktual disimpan sebagai snapshot pada order. Nilai awal Express adalah pengali tarif 1,5 dan pengali durasi 0,5. Tes domain mencakup transisi status, kalkulasi keranjang multi-item/kecepatan, serah-terima, dan aturan waktu urungkan status.
 
 ## Batasan
 
 Aplikasi memerlukan koneksi jaringan ke server dan basis data yang sama. Belum mencakup mode offline, push notification, atau antar-jemput.
+
+## Keputusan sebelum produksi
+
+- Tetapkan aturan masa trial dan grace period. `trialEndsAt` saat ini belum mengubah akses; pembatasan hanya mengikuti status tenant yang tersimpan.
+- Tinjau harga contoh layanan pada seed, harga paket SaaS, nilai fitur/batas kuota bawaan, dan apakah pembatalan tetap mengonsumsi kuota order. Nilai-nilai tersebut belum menjadi keputusan komersial yang tervalidasi.
+- Tetapkan kebijakan refund/pengembalian pembayaran dan retensi/penghapusan order. Penghapusan order saat ini menghapus riwayat terkait secara permanen melalui cascade.

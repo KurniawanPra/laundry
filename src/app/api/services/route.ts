@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { serviceInputSchema } from '@/lib/laundry-validation';
 
 const unitLabels = { PER_KG: 'kg', PER_PCS: 'pcs', PER_M2: 'm²' } as const;
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
 
   const where: Prisma.ServiceWhereInput = {};
@@ -33,15 +33,21 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(['OWNER']);
+  const auth = await requireTenantApiUser(['OWNER'], {
+    isWriteOperation: true,
+    permission: 'price.edit',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, serviceInputSchema);
   if (parsed.response) return parsed.response;
   const data = parsed.data;
 
   try {
-    const effectiveTenantId = auth.user.tenantId ?? 1;
+    const effectiveTenantId = auth.tenantId;
     const targetStoreId = auth.user.activeStoreId ?? (auth.user.stores[0]?.id ?? null);
+    if (targetStoreId === null) {
+      throw new ApiError('Pilih outlet sebelum menambahkan layanan.', 409);
+    }
     const service = await prisma.$transaction(async (transaction) => {
       const created = await transaction.service.create({
         data: {

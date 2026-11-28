@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireApiUser, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { storeUpdateSchema } from '@/lib/laundry-validation';
 
 type Context = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, context: Context) {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
 
   const { id } = await context.params;
@@ -68,11 +68,18 @@ export async function PATCH(request: Request, context: Context) {
         data.owner = { disconnect: true };
       } else {
         const ownerUser = await prisma.user.findUnique({ where: { id: parsed.data.ownerId } });
-        if (!ownerUser) throw new ApiError('Pengguna pemilik tidak ditemukan.', 404);
+        if (
+          !ownerUser ||
+          ownerUser.role === 'SUPER_OWNER' ||
+          ownerUser.tenantId === null ||
+          ownerUser.tenantId !== existing.tenantId
+        ) {
+          throw new ApiError('Pilih akun Pemilik dari tenant outlet yang sama.', 400);
+        }
         data.owner = { connect: { id: parsed.data.ownerId } };
 
         // Pastikan role owner disetel
-        if (ownerUser.role !== 'SUPER_OWNER' && ownerUser.role !== 'OWNER') {
+        if (ownerUser.role !== 'OWNER') {
           await prisma.user.update({
             where: { id: parsed.data.ownerId },
             data: { role: 'OWNER' },

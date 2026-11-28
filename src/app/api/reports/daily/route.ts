@@ -1,30 +1,43 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireApiUser } from '@/lib/api-utils';
+import { errorResponse, requireTenantApiUser } from '@/lib/api-utils';
 import { getBusinessDateRange, todayBusinessDate } from '@/lib/business-date';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, { permission: 'report.view' });
   if (auth.response) return auth.response;
+  if (auth.user.activeStoreId === null) {
+    return NextResponse.json({ error: 'Pilih outlet untuk melihat laporan.', code: 'store_required' }, { status: 409 });
+  }
 
   try {
     const url = new URL(request.url);
     const { date, start, end } = getBusinessDateRange(
       url.searchParams.get('date') ?? todayBusinessDate(),
     );
-    const tenantFilter: { tenantId?: number } = {};
-    if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
-      tenantFilter.tenantId = auth.user.tenantId ?? -1;
-    }
     const [orderCount, paymentTotals, payments] = await Promise.all([
-      prisma.order.count({ where: { ...tenantFilter, createdAt: { gte: start, lt: end } } }),
+      prisma.order.count({
+        where: {
+          tenantId: auth.tenantId,
+          storeId: auth.user.activeStoreId,
+          createdAt: { gte: start, lt: end },
+        },
+      }),
       prisma.payment.groupBy({
         by: ['method'],
-        where: { ...tenantFilter, paidAt: { gte: start, lt: end } },
+        where: {
+          tenantId: auth.tenantId,
+          paidAt: { gte: start, lt: end },
+          order: { storeId: auth.user.activeStoreId },
+        },
         _sum: { amount: true },
       }),
       prisma.payment.findMany({
-        where: { ...tenantFilter, paidAt: { gte: start, lt: end } },
+        where: {
+          tenantId: auth.tenantId,
+          paidAt: { gte: start, lt: end },
+          order: { storeId: auth.user.activeStoreId },
+        },
         select: { orderId: true },
         distinct: ['orderId'],
       }),

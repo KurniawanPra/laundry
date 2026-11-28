@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 export type SystemFeatureCode =
@@ -159,6 +160,7 @@ export function getJakartaMonthRange(referenceDate = new Date()): { start: Date;
  */
 export async function checkMonthlyOrderQuota(
   tenantId: number,
+  client: Pick<PrismaClient, 'order'> = prisma,
 ): Promise<{ allowed: boolean; limit: number; usage: number }> {
   const limit = await getFeatureLimit(tenantId, 'order.monthly_limit');
   if (limit === UNLIMITED_QUOTA) {
@@ -166,7 +168,7 @@ export async function checkMonthlyOrderQuota(
   }
 
   const { start, end } = getJakartaMonthRange();
-  const usage = await prisma.order.count({
+  const usage = await client.order.count({
     where: {
       tenantId,
       createdAt: {

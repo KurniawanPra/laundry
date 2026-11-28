@@ -1,0 +1,6 @@
+-- AlterTable
+ALTER TABLE `storeuser` MODIFY `role` ENUM('SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER') NOT NULL;
+
+-- AlterTable
+ALTER TABLE `user` ADD COLUMN `customPermissions` TEXT NULL,
+    MODIFY `role` ENUM('SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER') NOT NULL;

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
+import { canAssignPermissionToStaff } from '@/lib/rbac';
 import { prisma } from '@/lib/prisma';
 import { staffUpdateSchema } from '@/lib/laundry-validation';
 
@@ -8,7 +9,10 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser(['OWNER']);
+  const auth = await requireTenantApiUser(['OWNER'], {
+    isWriteOperation: true,
+    permission: 'staff.manage',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, staffUpdateSchema);
   if (parsed.response) return parsed.response;
@@ -20,25 +24,61 @@ export async function PATCH(
   const data = parsed.data;
 
   try {
-    const userWhere: Prisma.UserWhereInput = { id };
-    if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
-      userWhere.tenantId = auth.user.tenantId ?? -1;
-    }
-    const target = await prisma.user.findFirst({ where: userWhere });
-    if (!target) throw new ApiError('Akun petugas tidak ditemukan.', 404);
-    if (target.id === auth.user.id && (data.isActive === false || data.role && data.role !== 'OWNER')) {
+    const target = await prisma.user.findFirst({
+      where: { id, tenantId: auth.tenantId },
+    });
+    if (!target) throw new ApiError('Akun petugas tidak ditemukan atau bukan milik tenant Anda.', 404);
+
+    if (target.id === auth.user.id && (data.isActive === false || data.role !== undefined)) {
       throw new ApiError('Anda tidak dapat menonaktifkan atau menurunkan peran akun sendiri.', 400);
     }
-    if (target.role === 'OWNER' && target.isActive &&
-      (data.isActive === false || data.role && data.role !== 'OWNER')) {
-      const activeOwners = await prisma.user.count({ where: { role: 'OWNER', isActive: true } });
+    if (
+      target.role === 'OWNER' &&
+      target.isActive &&
+      (data.isActive === false || data.role !== undefined)
+    ) {
+      const activeOwners = await prisma.user.count({
+        where: { tenantId: auth.tenantId, role: 'OWNER', isActive: true },
+      });
       if (activeOwners <= 1) throw new ApiError('Minimal harus ada satu akun Pemilik aktif.', 409);
+    }
+
+    let customPermissionsData: string | undefined;
+    if (data.customPermissions !== undefined) {
+      // Validate that each custom permission is permitted by tenant's active features
+      for (const perm of data.customPermissions) {
+        const canAssign = await canAssignPermissionToStaff(auth.tenantId, perm);
+        if (!canAssign) {
+          return NextResponse.json(
+            {
+              error: `Izin '${perm}' tidak dapat diberikan karena fiturnya tidak aktif dalam paket langganan toko Anda.`,
+              code: 'feature_not_available',
+              permission: perm,
+              upgradeRequired: true,
+            },
+            { status: 403 },
+          );
+        }
+      }
+      customPermissionsData = JSON.stringify(data.customPermissions);
     }
 
     const user = await prisma.user.update({
       where: { id },
-      data,
-      select: { id: true, name: true, email: true, role: true, isActive: true },
+      data: {
+        name: data.name,
+        role: data.role,
+        isActive: data.isActive,
+        ...(customPermissionsData !== undefined ? { customPermissions: customPermissionsData } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        customPermissions: true,
+      },
     });
     return NextResponse.json(user);
   } catch (error) {

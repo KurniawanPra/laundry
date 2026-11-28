@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { errorResponse, parseJsonBody, requireApiUser, ApiError } from '@/lib/api-utils';
+import { errorResponse, parseJsonBody, requireTenantApiUser, ApiError } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { serviceInputSchema } from '@/lib/laundry-validation';
 
@@ -10,7 +10,10 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser(['OWNER']);
+  const auth = await requireTenantApiUser(['OWNER'], {
+    isWriteOperation: true,
+    permission: 'price.edit',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, serviceInputSchema);
   if (parsed.response) return parsed.response;
@@ -23,9 +26,9 @@ export async function PATCH(
 
   try {
     const service = await prisma.$transaction(async (transaction) => {
-      const serviceWhere: Prisma.ServiceWhereInput = { id };
-      if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
-        serviceWhere.tenantId = auth.user.tenantId ?? -1;
+      const serviceWhere: Prisma.ServiceWhereInput = { id, tenantId: auth.tenantId };
+      if (auth.user.activeStoreId !== null) {
+        serviceWhere.OR = [{ storeId: auth.user.activeStoreId }, { storeId: null }];
       }
       const existing = await transaction.service.findFirst({ where: serviceWhere });
       if (!existing) throw new ApiError('Layanan tidak ditemukan.', 404);

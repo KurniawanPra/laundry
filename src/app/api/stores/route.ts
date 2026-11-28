@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireApiUser, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { storeInputSchema } from '@/lib/laundry-validation';
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
 
   try {
@@ -89,11 +89,20 @@ export async function POST(request: Request) {
   const { name, code, address, phone, ownerId, isActive } = parsed.data;
 
   try {
+    const ownerUser = ownerId
+      ? await prisma.user.findUnique({ where: { id: ownerId } })
+      : null;
+    if (ownerId && (!ownerUser || ownerUser.role === 'SUPER_OWNER' || ownerUser.tenantId === null)) {
+      throw new ApiError('Pilih akun Pemilik yang terhubung ke tenant.', 400);
+    }
+
     const effectiveTenantId =
       auth.user.tenantId ??
-      (ownerId
-        ? (await prisma.user.findUnique({ where: { id: ownerId }, select: { tenantId: true } }))?.tenantId ?? 1
-        : 1);
+      ownerUser?.tenantId ??
+      1;
+    if (ownerUser && ownerUser.tenantId !== effectiveTenantId) {
+      throw new ApiError('Akun Pemilik harus berasal dari tenant yang sama dengan outlet.', 400);
+    }
 
     // Pastikan kode toko unik dalam tenant
     const existing = await prisma.store.findFirst({
@@ -104,15 +113,11 @@ export async function POST(request: Request) {
     }
 
     // Jika ownerId diberikan, pastikan user ada dan set perannya menjadi OWNER jika belum
-    if (ownerId) {
-      const ownerUser = await prisma.user.findUnique({ where: { id: ownerId } });
-      if (!ownerUser) throw new ApiError('Pengguna yang dipilih sebagai pemilik tidak ditemukan.', 404);
-      if (ownerUser.role !== 'SUPER_OWNER' && ownerUser.role !== 'OWNER') {
-        await prisma.user.update({
-          where: { id: ownerId },
-          data: { role: 'OWNER' },
-        });
-      }
+    if (ownerUser && ownerUser.role !== 'OWNER') {
+      await prisma.user.update({
+        where: { id: ownerUser.id },
+        data: { role: 'OWNER' },
+      });
     }
 
     const newStore = await prisma.store.create({
@@ -132,7 +137,7 @@ export async function POST(request: Request) {
 
     // Otomatis salin layanan standar (template) dari Toko Pusat jika ada
     const templateServices = await prisma.service.findMany({
-      where: { storeId: { not: null } },
+      where: { tenantId: effectiveTenantId, storeId: { not: null } },
       take: 7,
       include: { stages: true },
     });
@@ -141,6 +146,7 @@ export async function POST(request: Request) {
       for (const tpl of templateServices) {
         const createdSvc = await prisma.service.create({
           data: {
+            tenantId: effectiveTenantId,
             name: tpl.name,
             unit: tpl.unit,
             unitCode: tpl.unitCode,

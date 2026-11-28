@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
+import { getAccessibleStoreIds } from '@/lib/store-access';
 import { complaintUpdateSchema } from '@/lib/laundry-validation';
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string; complaintId: string }> },
 ) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'order.update_status',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, complaintUpdateSchema);
   if (parsed.response) return parsed.response;
@@ -19,7 +23,18 @@ export async function PATCH(
   }
 
   try {
-    const existing = await prisma.complaint.findFirst({ where: { id: complaintId, orderId } });
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+    const existing = await prisma.complaint.findFirst({
+      where: {
+        id: complaintId,
+        orderId,
+        tenantId: auth.tenantId,
+        order: {
+          tenantId: auth.tenantId,
+          ...(accessibleStoreIds !== null && { storeId: { in: accessibleStoreIds } }),
+        },
+      },
+    });
     if (!existing) throw new ApiError('Komplain tidak ditemukan.', 404);
     const complaint = await prisma.complaint.update({
       where: { id: complaintId },

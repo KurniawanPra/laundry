@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { customerCreateSchema } from '@/lib/laundry-validation';
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, { permission: 'customer.manage' });
   if (auth.response) return auth.response;
 
   const url = new URL(request.url);
@@ -47,7 +47,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(['OWNER', 'CASHIER']);
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'customer.manage',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, customerCreateSchema);
   if (parsed.response) return parsed.response;

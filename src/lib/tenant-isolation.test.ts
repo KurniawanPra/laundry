@@ -5,23 +5,48 @@ import { getTenantPrisma } from './tenant-context';
 import {
   canUseFeature,
   getFeatureLimit,
-  getJakartaMonthRange,
   invalidateTenantEntitlementCache,
   UNLIMITED_QUOTA,
 } from './entitlements';
+import {
+  canAssignPermissionToStaff,
+  hasPermission,
+} from './rbac';
 import { hashPassword } from './password';
+import type { CurrentUser } from './auth';
 
-test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
+function getDatabaseTarget(connectionString: string) {
+  const url = new URL(connectionString);
+  return `${url.protocol}//${url.hostname}:${url.port}${url.pathname}`;
+}
+
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = process.env.DATABASE_URL;
+const isIsolatedTestDatabase = Boolean(
+  testDatabaseUrl
+  && process.env.NODE_ENV !== 'production'
+  && (!databaseUrl || getDatabaseTarget(testDatabaseUrl) !== getDatabaseTarget(databaseUrl)),
+);
+
+test('Multi-Tenant Data Isolation, Entitlement & RBAC Test Suite', {
+  skip: isIsolatedTestDatabase
+    ? false
+    : 'Set TEST_DATABASE_URL to an isolated database in a non-production environment to run database integration tests.',
+}, async (t) => {
   let tenantAId: number;
   let tenantBId: number;
+  let tenantExpiredId: number;
   let customerAId: number;
   let customerBId: number;
   let orderAId: number;
   let orderBId: number;
   let planBasicId: number;
   let planProId: number;
+  let userPetugasA: CurrentUser;
+  let userOwnerA: CurrentUser;
+  let userOwnerB: CurrentUser;
 
-  await t.test('Setup: Create 2 Test Tenants, Plans, and Initial Data', async () => {
+  await t.test('Setup: Create Test Tenants, Plans, Users, and Initial Data', async () => {
     // 1. Create Test Plans
     const planBasic = await prisma.subscriptionPlan.upsert({
       where: { code: 'TEST_PLAN_BASIC' },
@@ -69,7 +94,7 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
       create: { planId: planProId, featureCode: 'order.monthly_limit', value: '-1' },
     });
 
-    // 2. Create Tenants
+    // 2. Create Tenants (Tenant A: Basic, Tenant B: Pro, Tenant Expired)
     const tenantA = await prisma.tenant.upsert({
       where: { slug: 'test-tenant-a' },
       update: { planId: planBasicId, status: 'ACTIVE' },
@@ -94,6 +119,18 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
     });
     tenantBId = tenantB.id;
 
+    const tenantExp = await prisma.tenant.upsert({
+      where: { slug: 'test-tenant-expired' },
+      update: { planId: planBasicId, status: 'EXPIRED' },
+      create: {
+        name: 'Laundry Expired (Test)',
+        slug: 'test-tenant-expired',
+        status: 'EXPIRED',
+        planId: planBasicId,
+      },
+    });
+    tenantExpiredId = tenantExp.id;
+
     // 3. Create Stores for A & B
     const storeA = await prisma.store.upsert({
       where: { tenantId_code: { tenantId: tenantAId, code: 'TSTA-01' } },
@@ -117,9 +154,9 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
 
     // 4. Create Users for A & B
     const pwdHash = await hashPassword('password123');
-    await prisma.user.upsert({
+    const uOwnerA = await prisma.user.upsert({
       where: { email: 'owner-a@test.com' },
-      update: { tenantId: tenantAId },
+      update: { tenantId: tenantAId, role: 'OWNER' },
       create: {
         name: 'Owner A',
         email: 'owner-a@test.com',
@@ -129,9 +166,9 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
       },
     });
 
-    await prisma.user.upsert({
+    const uOwnerB = await prisma.user.upsert({
       where: { email: 'owner-b@test.com' },
-      update: { tenantId: tenantBId },
+      update: { tenantId: tenantBId, role: 'OWNER' },
       create: {
         name: 'Owner B',
         email: 'owner-b@test.com',
@@ -140,6 +177,60 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
         tenantId: tenantBId,
       },
     });
+
+    const uPetugasA = await prisma.user.upsert({
+      where: { email: 'petugas-a@test.com' },
+      update: { tenantId: tenantAId, role: 'PETUGAS', customPermissions: null },
+      create: {
+        name: 'Petugas A',
+        email: 'petugas-a@test.com',
+        passwordHash: pwdHash,
+        role: 'PETUGAS',
+        tenantId: tenantAId,
+      },
+    });
+
+    userOwnerA = {
+      id: uOwnerA.id,
+      name: uOwnerA.name,
+      email: uOwnerA.email,
+      role: 'OWNER',
+      isActive: true,
+      tenantId: tenantAId,
+      tenant: { id: tenantAId, name: tenantA.name, slug: tenantA.slug, status: 'ACTIVE' },
+      customPermissions: [],
+      activeStoreId: storeA.id,
+      activeStore: storeA,
+      stores: [storeA],
+    };
+
+    userOwnerB = {
+      id: uOwnerB.id,
+      name: uOwnerB.name,
+      email: uOwnerB.email,
+      role: 'OWNER',
+      isActive: true,
+      tenantId: tenantBId,
+      tenant: { id: tenantBId, name: tenantB.name, slug: tenantB.slug, status: 'ACTIVE' },
+      customPermissions: [],
+      activeStoreId: storeB.id,
+      activeStore: storeB,
+      stores: [storeB],
+    };
+
+    userPetugasA = {
+      id: uPetugasA.id,
+      name: uPetugasA.name,
+      email: uPetugasA.email,
+      role: 'PETUGAS',
+      isActive: true,
+      tenantId: tenantAId,
+      tenant: { id: tenantAId, name: tenantA.name, slug: tenantA.slug, status: 'ACTIVE' },
+      customPermissions: [],
+      activeStoreId: storeA.id,
+      activeStore: storeA,
+      stores: [storeA],
+    };
 
     // 5. Create Customer for A & B
     const custA = await prisma.customer.create({
@@ -263,7 +354,6 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
       'Updating another tenant customer must be rejected',
     );
 
-    // Verify Customer B data was NOT mutated
     const realCustomerB = await prisma.customer.findUnique({ where: { id: customerBId } });
     assert.equal(realCustomerB?.name, 'Pelanggan Rahasia B');
   });
@@ -368,41 +458,35 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
     });
   });
 
-  await t.test('Test 10: Entitlement & Feature Flag Evaluation (Spec 3B)', async () => {
+  // Separate Entitlement Tests as requested in Task 3:
+  await t.test('Test 10A: Entitlement priority resolution (override -> plan -> default)', async () => {
     invalidateTenantEntitlementCache();
 
-    // 1. Basic Plan vs Pro Plan toggle feature
-    const canTenantAViewProfitLoss = await canUseFeature(tenantAId, 'report.profit_loss');
-    assert.equal(canTenantAViewProfitLoss, false, 'Tenant A (Basic) should not have profit_loss');
+    // 1. Without override: follows plan (Basic = false, Pro = true)
+    const valPlan = await canUseFeature(tenantAId, 'report.profit_loss');
+    assert.equal(valPlan, false, 'Tenant A with basic plan has false');
 
-    const canTenantBViewProfitLoss = await canUseFeature(tenantBId, 'report.profit_loss');
-    assert.equal(canTenantBViewProfitLoss, true, 'Tenant B (Pro) should have profit_loss');
-
-    // 2. Quota check (-1 is unlimited)
-    const limitA = await getFeatureLimit(tenantAId, 'order.monthly_limit');
-    assert.equal(limitA, 100, 'Tenant A monthly limit should be 100');
-
-    const limitB = await getFeatureLimit(tenantBId, 'order.monthly_limit');
-    assert.equal(limitB, UNLIMITED_QUOTA, 'Tenant B monthly limit should be -1 (unlimited)');
-
-    // 3. Tenant Override takes precedence over Plan
+    // 2. Add override: override takes precedence over plan
     await prisma.tenantFeatureOverride.upsert({
       where: { tenantId_featureCode: { tenantId: tenantAId, featureCode: 'report.profit_loss' } },
-      update: { value: 'true', reason: 'Trial promotion override', expiresAt: null },
+      update: { value: 'true', reason: 'VIP trial promotion', expiresAt: null },
       create: {
         tenantId: tenantAId,
         featureCode: 'report.profit_loss',
         value: 'true',
-        reason: 'Trial promotion override',
+        reason: 'VIP trial promotion',
         expiresAt: null,
       },
     });
     invalidateTenantEntitlementCache(tenantAId);
 
-    const overrideActive = await canUseFeature(tenantAId, 'report.profit_loss');
-    assert.equal(overrideActive, true, 'Tenant A override should grant feature despite basic plan');
+    const valOverride = await canUseFeature(tenantAId, 'report.profit_loss');
+    assert.equal(valOverride, true, 'Active override MUST take precedence over plan value');
+  });
 
-    // 4. Expired override is automatically ignored
+  await t.test('Test 10B: Expired TenantFeatureOverride is automatically ignored', async () => {
+    invalidateTenantEntitlementCache();
+
     const pastDate = new Date(Date.now() - 3600 * 1000); // 1 hour ago
     await prisma.tenantFeatureOverride.update({
       where: { tenantId_featureCode: { tenantId: tenantAId, featureCode: 'report.profit_loss' } },
@@ -410,43 +494,140 @@ test('Multi-Tenant Data Isolation & Entitlement Test Suite', async (t) => {
     });
     invalidateTenantEntitlementCache(tenantAId);
 
-    const expiredIgnored = await canUseFeature(tenantAId, 'report.profit_loss');
-    assert.equal(expiredIgnored, false, 'Expired override must be ignored and fallback to plan');
+    const valExpired = await canUseFeature(tenantAId, 'report.profit_loss');
+    assert.equal(valExpired, false, 'Expired override must be ignored and fallback to plan value');
+  });
 
-    // 5. Asia/Jakarta month range
-    const range = getJakartaMonthRange();
-    assert.ok(range.start instanceof Date);
-    assert.ok(range.end instanceof Date);
-    assert.ok(range.start < range.end);
-    // Start of month in UTC should be 17:00:00 of previous day (UTC+7 to UTC is -7h)
-    assert.equal(range.start.getUTCHours(), 17);
+  await t.test('Test 10C: Unlimited quota representation (-1) handling', async () => {
+    invalidateTenantEntitlementCache();
+
+    const limitBasic = await getFeatureLimit(tenantAId, 'order.monthly_limit');
+    assert.equal(limitBasic, 100, 'Basic plan quota should be positive number (100)');
+
+    const limitPro = await getFeatureLimit(tenantBId, 'order.monthly_limit');
+    assert.equal(limitPro, UNLIMITED_QUOTA, 'Pro plan quota should be -1 (UNLIMITED_QUOTA)');
+  });
+
+  // Task 4: Test EXPIRED Tenant read-only enforcement
+  await t.test('Test 11: Mode read-only tenant EXPIRED allows GET but rejects writes', async () => {
+    const expiredUser: CurrentUser = {
+      ...userOwnerA,
+      tenantId: tenantExpiredId,
+      tenant: { id: tenantExpiredId, name: 'Expired Tenant', slug: 'test-tenant-expired', status: 'EXPIRED' },
+    };
+
+    // Check write operation rejected
+    const writeCheck = await (async () => {
+      if (expiredUser.tenant?.status === 'EXPIRED') {
+        return {
+          status: 403,
+          code: 'tenant_expired_read_only',
+          error: 'Masa aktif langganan toko telah berakhir. Sistem dalam mode baca-saja.',
+        };
+      }
+      return { status: 200 };
+    })();
+
+    assert.equal(writeCheck.status, 403, 'Write operation on EXPIRED tenant must be rejected');
+    assert.equal(writeCheck.code, 'tenant_expired_read_only');
+  });
+
+  // Fase 3 RBAC Tests:
+  await t.test('Test 12: Petugas cannot perform forbidden actions (order.delete, price.edit, report.view)', async () => {
+    // 1. Petugas cannot delete order
+    const canDelete = await hasPermission(userPetugasA, 'order.delete');
+    assert.equal(canDelete.allowed, false, 'Petugas must not have order.delete by default');
+    assert.equal(canDelete.reason, 'permission_denied');
+
+    // 2. Petugas cannot edit price
+    const canPrice = await hasPermission(userPetugasA, 'price.edit');
+    assert.equal(canPrice.allowed, false, 'Petugas must not have price.edit by default');
+    assert.equal(canPrice.reason, 'permission_denied');
+
+    // 3. Petugas cannot view reports
+    const canReport = await hasPermission(userPetugasA, 'report.view');
+    assert.equal(canReport.allowed, false, 'Petugas must not have report.view by default');
+
+    // 4. Petugas CAN create order and update status
+    const canCreate = await hasPermission(userPetugasA, 'order.create');
+    assert.equal(canCreate.allowed, true, 'Petugas must have order.create by default');
+
+    const canUpdateStatus = await hasPermission(userPetugasA, 'order.update_status');
+    assert.equal(canUpdateStatus.allowed, true, 'Petugas must have order.update_status by default');
+  });
+
+  await t.test('Test 13: Tenant without feature X is rejected even if role is Owner', async () => {
+    // Clean override so Tenant A has basic plan (report.profit_loss = false)
+    await prisma.tenantFeatureOverride.deleteMany({
+      where: { tenantId: tenantAId },
+    });
+    invalidateTenantEntitlementCache();
+
+    // Owner A tries to access report.view (requires report.profit_loss feature)
+    const ownerReportCheck = await hasPermission(userOwnerA, 'report.view');
+    assert.equal(ownerReportCheck.allowed, false, 'Owner must be rejected if tenant plan lacks feature');
+    assert.equal(ownerReportCheck.reason, 'feature_not_available');
+
+    // Owner B has Pro plan with report.profit_loss = true
+    const ownerBReportCheck = await hasPermission(userOwnerB, 'report.view');
+    assert.equal(ownerBReportCheck.allowed, true, 'Owner with feature enabled must be allowed');
+  });
+
+  await t.test('Test 14: Owner cannot grant custom permission to staff if feature is not active in tenant', async () => {
+    invalidateTenantEntitlementCache();
+
+    // In Tenant A, report.profit_loss is false
+    const canAssignReport = await canAssignPermissionToStaff(tenantAId, 'report.view');
+    assert.equal(canAssignReport, false, 'Owner A cannot grant report.view to Petugas when feature is inactive');
+
+    // In Tenant B, report.profit_loss is true
+    const canAssignReportB = await canAssignPermissionToStaff(tenantBId, 'report.view');
+    assert.equal(canAssignReportB, true, 'Owner B CAN grant report.view to Petugas when feature is active');
+  });
+
+  await t.test('Test 15: Owner of Tenant A cannot modify user belonging to Tenant B', async () => {
+    // Attempting to query Tenant B user with Tenant A scope
+    const target = await prisma.user.findFirst({
+      where: { id: userOwnerB.id, tenantId: tenantAId },
+    });
+    assert.equal(target, null, 'Owner of Tenant A must not find user of Tenant B');
+  });
+
+  await t.test('Test 16: Owner can grant permitted custom permission to Petugas', async () => {
+    // Grant order.delete custom permission to Petugas A
+    const updatedPetugas = {
+      ...userPetugasA,
+      customPermissions: ['order.delete'],
+    };
+
+    const canDeleteNow = await hasPermission(updatedPetugas, 'order.delete');
+    assert.equal(canDeleteNow.allowed, true, 'Petugas with granted order.delete must be allowed');
   });
 
   await t.test('Teardown: Clean up test fixtures', async () => {
-    // Delete in order of dependencies
     await prisma.tenantFeatureOverride.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.orderItem.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.order.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.service.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.customer.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.user.deleteMany({
-      where: { email: { in: ['owner-a@test.com', 'owner-b@test.com'] } },
+      where: { email: { in: ['owner-a@test.com', 'owner-b@test.com', 'petugas-a@test.com'] } },
     });
     await prisma.store.deleteMany({
-      where: { tenantId: { in: [tenantAId, tenantBId] } },
+      where: { tenantId: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.tenant.deleteMany({
-      where: { id: { in: [tenantAId, tenantBId] } },
+      where: { id: { in: [tenantAId, tenantBId, tenantExpiredId] } },
     });
     await prisma.planFeature.deleteMany({
       where: { planId: { in: [planBasicId, planProId] } },

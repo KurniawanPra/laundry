@@ -22,7 +22,7 @@ type Staff = {
   id: number;
   name: string;
   email: string;
-  role: 'OWNER' | 'CASHIER' | 'WASHER';
+  role: 'OWNER' | 'PETUGAS' | 'CASHIER' | 'WASHER';
   isActive: boolean;
 };
 type AppSettings = { uncollectedReadyDays: number };
@@ -63,7 +63,7 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
   const [staffName, setStaffName] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
-  const [staffRole, setStaffRole] = useState<'CASHIER' | 'WASHER'>('CASHIER');
+  const [staffRole, setStaffRole] = useState<'PETUGAS' | 'CASHIER' | 'WASHER'>('PETUGAS');
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [staffFormError, setStaffFormError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -224,7 +224,7 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
       setStaffName('');
       setStaffEmail('');
       setStaffPassword('');
-      setStaffRole('CASHIER');
+      setStaffRole('PETUGAS');
       setStaffModalOpen(false);
       setNotice('Akun staf berhasil dibuat.');
       await refresh();
@@ -421,11 +421,12 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
                       Peran
                       <select
                         value={staffRole}
-                        onChange={(event) => setStaffRole(event.target.value as 'CASHIER' | 'WASHER')}
+                        onChange={(event) => setStaffRole(event.target.value as 'PETUGAS' | 'CASHIER' | 'WASHER')}
                         className="mt-1 min-h-11 w-full rounded-[var(--radius-control)] border border-neutral-400 bg-white px-3 text-base text-neutral-950 focus:border-cyan-800 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:focus:border-cyan-500"
                       >
+                        <option value="PETUGAS">Petugas Operasional</option>
                         <option value="CASHIER">Kasir</option>
-                        <option value="WASHER">Petugas cuci</option>
+                        <option value="WASHER">Petugas Cuci</option>
                       </select>
                     </label>
                   </div>
@@ -481,6 +482,7 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
                               className="min-h-11 rounded-[var(--radius-control)] border border-neutral-400 bg-white px-2 text-neutral-900 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                             >
                               <option value="OWNER">Pemilik</option>
+                              <option value="PETUGAS">Petugas</option>
                               <option value="CASHIER">Kasir</option>
                               <option value="WASHER">Petugas cuci</option>
                             </select>

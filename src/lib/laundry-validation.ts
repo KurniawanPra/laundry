@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { orderStatuses } from '@/lib/laundry-domain';
+import { APP_PERMISSIONS } from '@/lib/rbac';
 
 const productionStages = ['WASHING', 'DRYING', 'IRONING'] as const;
 const paymentMethods = ['CASH', 'TRANSFER', 'QRIS'] as const;
@@ -25,6 +26,10 @@ const orderItemInput = z.object({
   speedId: z.coerce.number().int().positive().optional(),
   rateType: z.enum(['REGULAR', 'EXPRESS']).default('REGULAR'),
 });
+const staffRoles = ['PETUGAS', 'CASHIER', 'WASHER'] as const;
+const customPermissions = z.array(z.enum(APP_PERMISSIONS))
+  .max(APP_PERMISSIONS.length)
+  .refine((permissions) => new Set(permissions).size === permissions.length);
 
 export const createOrderSchema = z.object({
   customer: z.object({ name: customerName, phone: customerPhone }).optional(),
@@ -111,14 +116,16 @@ export const staffInputSchema = z.object({
   name: z.string().trim().min(1).max(191),
   email: z.string().trim().email().max(191),
   password: z.string().min(8).max(128),
-  role: z.enum(['SUPER_OWNER', 'OWNER', 'CASHIER', 'WASHER']),
+  role: z.enum(staffRoles),
   storeId: z.coerce.number().int().positive().optional(),
+  customPermissions: customPermissions.optional(),
 });
 
 export const staffUpdateSchema = z.object({
   name: z.string().trim().min(1).max(191).optional(),
-  role: z.enum(['OWNER', 'CASHIER', 'WASHER']).optional(),
+  role: z.enum(staffRoles).optional(),
   isActive: z.boolean().optional(),
+  customPermissions: customPermissions.optional(),
 }).refine(
   (input) => Object.values(input).some((value) => value !== undefined),
   { message: 'Tidak ada perubahan yang dikirim.' },

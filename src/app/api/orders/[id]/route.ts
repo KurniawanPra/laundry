@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import {
   getNextOrderStatus,
   getUndoStatus,
@@ -12,6 +12,7 @@ import {
 } from '@/lib/laundry-domain';
 import type { OrderStatus } from '@/lib/laundry-domain';
 import { prisma } from '@/lib/prisma';
+import { getAccessibleStoreIds } from '@/lib/store-access';
 import { updateOrderSchema } from '@/lib/laundry-validation';
 
 const orderInclude = Prisma.validator<Prisma.OrderInclude>()({
@@ -36,7 +37,7 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, { allowGlobalSuperOwner: true });
   if (auth.response) return auth.response;
   const { id: rawId } = await params;
   const id = Number(rawId);
@@ -48,6 +49,8 @@ export async function GET(
   if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
     where.tenantId = auth.user.tenantId ?? -1;
   }
+  const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+  if (accessibleStoreIds !== null) where.storeId = { in: accessibleStoreIds };
   const order = await prisma.order.findFirst({ where, include: orderInclude });
   if (!order) return NextResponse.json({ error: 'Pesanan tidak ditemukan.' }, { status: 404 });
   return NextResponse.json(order);
@@ -57,7 +60,10 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser();
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'order.update_status',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, updateOrderSchema);
   if (parsed.response) return parsed.response;
@@ -74,6 +80,8 @@ export async function PATCH(
       if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
         orderWhere.tenantId = auth.user.tenantId ?? -1;
       }
+      const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+      if (accessibleStoreIds !== null) orderWhere.storeId = { in: accessibleStoreIds };
       const order = await transaction.order.findFirst({
         where: orderWhere,
         include: {
@@ -106,7 +114,7 @@ export async function PATCH(
           throw new ApiError('Kasir tidak memiliki izin mengurungkan status ini.', 403);
         }
         const result = await transaction.order.updateMany({
-          where: { id, status: order.status },
+          where: { ...orderWhere, status: order.status },
           data: { status: undo.previousStatus },
         });
         if (result.count !== 1) {
@@ -114,6 +122,7 @@ export async function PATCH(
         }
         await transaction.orderStatusLog.create({
           data: {
+            tenantId: auth.tenantId,
             orderId: id,
             fromStatus: order.status,
             toStatus: undo.previousStatus,
@@ -152,6 +161,7 @@ export async function PATCH(
         }
         await transaction.payment.create({
           data: {
+            tenantId: auth.tenantId,
             orderId: id,
             staffId: auth.user.id,
             amount: paymentToAdd.amount,
@@ -220,7 +230,7 @@ export async function PATCH(
         }
 
         const result = await transaction.order.updateMany({
-          where: { id, status: order.status },
+          where: { ...orderWhere, status: order.status },
           data: {
             status: nextStatus,
             ...(input.rackLocation !== undefined && { rackLocation: input.rackLocation }),
@@ -233,6 +243,7 @@ export async function PATCH(
         }
         await transaction.orderStatusLog.create({
           data: {
+            tenantId: auth.tenantId,
             orderId: id,
             fromStatus: order.status,
             toStatus: nextStatus,
@@ -254,5 +265,39 @@ export async function PATCH(
     return NextResponse.json(updated);
   } catch (error) {
     return errorResponse(error, 'Gagal memperbarui pesanan.');
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireTenantApiUser(undefined, {
+    isWriteOperation: true,
+    permission: 'order.delete',
+  });
+  if (auth.response) return auth.response;
+
+  const { id: rawId } = await params;
+  const id = Number(rawId);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return NextResponse.json({ error: 'ID pesanan tidak valid.' }, { status: 400 });
+  }
+
+  try {
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+    const result = await prisma.order.deleteMany({
+      where: {
+        id,
+        tenantId: auth.tenantId,
+        ...(accessibleStoreIds !== null && { storeId: { in: accessibleStoreIds } }),
+      },
+    });
+    if (result.count !== 1) {
+      return NextResponse.json({ error: 'Pesanan tidak ditemukan.' }, { status: 404 });
+    }
+    return NextResponse.json({ success: true, message: 'Pesanan berhasil dihapus.' });
+  } catch (error) {
+    return errorResponse(error, 'Gagal menghapus pesanan.');
   }
 }

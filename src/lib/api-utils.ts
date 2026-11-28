@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser, hasRole } from '@/lib/auth';
 import { DomainError } from '@/lib/laundry-domain';
 import { getTenantPrisma, ScopedPrismaClient } from '@/lib/tenant-context';
+import { requirePermission, AppPermission } from '@/lib/rbac';
 import type { UserRole } from '@/lib/laundry-domain';
 import type { CurrentUser } from '@/lib/auth';
 
@@ -48,7 +49,10 @@ export async function requireApiUser(roles?: UserRole[]) {
   if (roles && !hasRole(user.role, roles)) {
     return {
       user: null,
-      response: NextResponse.json({ error: 'Anda tidak memiliki izin untuk tindakan ini.' }, { status: 403 }),
+      response: NextResponse.json(
+        { error: 'Anda tidak memiliki izin untuk tindakan ini.', code: 'permission_denied' },
+        { status: 403 },
+      ),
     };
   }
   return { user, response: null };
@@ -56,11 +60,18 @@ export async function requireApiUser(roles?: UserRole[]) {
 
 /**
  * Enforces authenticated user AND active tenant context with isolated Prisma client.
- * Also checks tenant suspension and expiration (read-only enforcement).
+ * Enforces:
+ * 1. Active Tenant status (blocks SUSPENDED, blocks EXPIRED from write operations).
+ * 2. RBAC Role check.
+ * 3. Two-layer Action-based permission check (Layer 1: Feature Flag, Layer 2: User Permission).
  */
 export async function requireTenantApiUser(
   roles?: UserRole[],
-  options?: { isWriteOperation?: boolean },
+  options?: {
+    isWriteOperation?: boolean;
+    permission?: AppPermission;
+    allowGlobalSuperOwner?: boolean;
+  },
 ) {
   const auth = await requireApiUser(roles);
   if (auth.response || !auth.user) {
@@ -76,7 +87,16 @@ export async function requireTenantApiUser(
   const tenantId = user.tenantId;
 
   if (!tenantId) {
-    // If SUPER_OWNER without impersonating, they have no specific tenant scope
+    if (options?.allowGlobalSuperOwner && user.role === 'SUPER_OWNER') {
+      return {
+        user,
+        tenantId: 0,
+        scopedPrisma: null as unknown as ScopedPrismaClient,
+        response: null,
+      };
+    }
+
+    // SUPER_OWNER in global mode has no specific tenant scope
     return {
       user,
       tenantId: 0,
@@ -114,6 +134,19 @@ export async function requireTenantApiUser(
         { status: 403 },
       ),
     };
+  }
+
+  // Action-based permission check (if specified)
+  if (options?.permission) {
+    const permErr = await requirePermission(user, options.permission);
+    if (permErr) {
+      return {
+        user,
+        tenantId,
+        scopedPrisma: null as unknown as ScopedPrismaClient,
+        response: permErr,
+      };
+    }
   }
 
   return {

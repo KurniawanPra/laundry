@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { ApiError, errorResponse, parseJsonBody, requireApiUser } from '@/lib/api-utils';
+import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
 import { speedUpdateSchema } from '@/lib/laundry-validation';
 
@@ -8,7 +8,10 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireApiUser(['OWNER']);
+  const auth = await requireTenantApiUser(['OWNER'], {
+    isWriteOperation: true,
+    permission: 'price.edit',
+  });
   if (auth.response) return auth.response;
   const parsed = await parseJsonBody(request, speedUpdateSchema);
   if (parsed.response) return parsed.response;
@@ -21,10 +24,20 @@ export async function PATCH(
 
   try {
     const speed = await prisma.$transaction(async (transaction) => {
-      const current = await transaction.laundrySpeed.findUnique({ where: { id } });
+      const current = await transaction.laundrySpeed.findFirst({
+        where: {
+          id,
+          tenantId: auth.tenantId,
+          ...(auth.user.activeStoreId !== null && {
+            OR: [{ storeId: auth.user.activeStoreId }, { storeId: null }],
+          }),
+        },
+      });
       if (!current) throw new ApiError('Kecepatan tidak ditemukan.', 404);
       if (current.isActive && parsed.data.isActive === false) {
-        const activeCount = await transaction.laundrySpeed.count({ where: { isActive: true } });
+        const activeCount = await transaction.laundrySpeed.count({
+          where: { tenantId: auth.tenantId, isActive: true },
+        });
         if (activeCount <= 1) throw new ApiError('Minimal satu kecepatan harus tetap aktif.', 422);
       }
       return transaction.laundrySpeed.update({ where: { id }, data: parsed.data });
