@@ -102,8 +102,13 @@ export async function requireTenantApiUser(
       tenantId: 0,
       scopedPrisma: null as unknown as ScopedPrismaClient,
       response: NextResponse.json(
-        { error: 'Konteks toko (tenant) tidak ditemukan atau belum dipilih.' },
-        { status: 400 },
+        {
+          error: user.role === 'SUPER_OWNER'
+            ? 'Halaman ini memerlukan satu tenant. Pilih outlet tertentu, atau buka Dashboard untuk tampilan semua cabang.'
+            : 'Konteks toko (tenant) tidak ditemukan atau belum dipilih.',
+          code: user.role === 'SUPER_OWNER' ? 'tenant_selection_required' : undefined,
+        },
+        { status: user.role === 'SUPER_OWNER' ? 409 : 400 },
       ),
     };
   }

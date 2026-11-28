@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import StoresClient from '@/components/StoresClient';
+import TenantManagementClient from '@/components/TenantManagementClient';
 
 export default function StoresPage() {
   return (
@@ -18,5 +18,5 @@ async function AuthorizedStoresPage() {
   if (!user || user.role !== 'SUPER_OWNER') {
     redirect('/');
   }
-  return <StoresClient />;
+  return <TenantManagementClient view="stores" />;
 }

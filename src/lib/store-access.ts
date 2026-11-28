@@ -2,6 +2,17 @@ import type { CurrentUser } from '@/lib/auth';
 
 type StoreAccessUser = Pick<CurrentUser, 'role' | 'tenantId' | 'activeStoreId' | 'stores'>;
 
+export function resolveTenantContext(
+  user: Pick<CurrentUser, 'role' | 'tenantId' | 'tenant'>,
+  activeStoreId: number | null,
+  selectedStoreTenant: CurrentUser['tenant'],
+) {
+  if (user.role === 'SUPER_OWNER' && user.tenantId === null && activeStoreId !== null && selectedStoreTenant) {
+    return { tenantId: selectedStoreTenant.id, tenant: selectedStoreTenant };
+  }
+  return { tenantId: user.tenantId, tenant: user.tenant };
+}
+
 export function resolveActiveStoreId(
   user: Pick<CurrentUser, 'role' | 'tenantId' | 'stores'>,
   cookieValue: string | undefined,

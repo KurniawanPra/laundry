@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canAccessStore, getAccessibleStoreIds, resolveActiveStoreId } from './store-access';
+import { canAccessStore, getAccessibleStoreIds, resolveActiveStoreId, resolveTenantContext } from './store-access';
 import type { CurrentUser } from './auth';
 
 const tenantUser: CurrentUser = {
@@ -59,4 +59,28 @@ test('pilihan semua outlet global tidak tertimpa oleh outlet default', () => {
     tenantId: 10,
     stores: tenantUser.stores,
   }, 'all'), tenantUser.stores[0].id);
+});
+
+test('outlet pilihan Super Owner global menetapkan tenant untuk konteks API', () => {
+  const globalUser: CurrentUser = {
+    ...tenantUser,
+    role: 'SUPER_OWNER',
+    tenantId: null,
+    tenant: null,
+  };
+  const selectedTenant = {
+    id: 10,
+    name: 'Laundry Utama',
+    slug: 'laundry-utama',
+    status: 'ACTIVE' as const,
+  };
+
+  assert.deepEqual(resolveTenantContext(globalUser, 21, selectedTenant), {
+    tenantId: 10,
+    tenant: selectedTenant,
+  });
+  assert.deepEqual(resolveTenantContext(globalUser, null, selectedTenant), {
+    tenantId: null,
+    tenant: null,
+  });
 });

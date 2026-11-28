@@ -163,6 +163,7 @@ export const customerUpdateSchema = z.object({
 );
 
 export const storeInputSchema = z.object({
+  tenantId: z.coerce.number().int().positive(),
   name: z.string().trim().min(1, 'Nama toko wajib diisi.').max(191),
   code: z.string().trim().min(2, 'Kode toko minimal 2 karakter.').max(32).regex(/^[A-Za-z0-9_-]+$/, 'Kode toko hanya boleh huruf, angka, strip, dan underscore.'),
   address: z.string().trim().max(1000).optional(),
@@ -171,7 +172,24 @@ export const storeInputSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const storeUpdateSchema = storeInputSchema.partial().refine(
+export const storeUpdateSchema = storeInputSchema.omit({ tenantId: true }).partial().strict().refine(
+  (input) => Object.values(input).some((value) => value !== undefined),
+  { message: 'Tidak ada perubahan yang dikirim.' },
+);
+
+export const storeOwnerInputSchema = z.object({
+  storeId: z.coerce.number().int().positive(),
+  name: z.string().trim().min(1, 'Nama pemilik wajib diisi.').max(191),
+  email: z.string().trim().email().max(191),
+  password: z.string().min(12, 'Kata sandi minimal 12 karakter.').max(128),
+});
+
+export const storeOwnerUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(191).optional(),
+  email: z.string().trim().email().max(191).optional(),
+  password: z.string().min(12, 'Kata sandi minimal 12 karakter.').max(128).optional(),
+  isActive: z.boolean().optional(),
+}).refine(
   (input) => Object.values(input).some((value) => value !== undefined),
   { message: 'Tidak ada perubahan yang dikirim.' },
 );

@@ -324,6 +324,29 @@ test('Multi-Tenant Data Isolation, Entitlement & RBAC Test Suite', {
     orderBId = ordB.id;
   });
 
+  await t.test('An Owner can only be assigned to one branch', async () => {
+    const storeA = await prisma.store.findUnique({
+      where: { tenantId_code: { tenantId: tenantAId, code: 'TSTA-01' } },
+    });
+    assert.ok(storeA);
+
+    const secondStoreA = await prisma.store.create({
+      data: { tenantId: tenantAId, code: 'TSTA-02', name: 'Outlet A2' },
+    });
+    await prisma.store.update({
+      where: { id: storeA.id },
+      data: { ownerId: userOwnerA.id },
+    });
+
+    await assert.rejects(
+      () => prisma.store.update({
+        where: { id: secondStoreA.id },
+        data: { ownerId: userOwnerA.id },
+      }),
+      { code: 'P2002' },
+    );
+  });
+
   await t.test('Test 1: Scoped client Tenant A cannot view Tenant B customers in findMany', async () => {
     const prismaA = getTenantPrisma(tenantAId);
     const customers = await prismaA.customer.findMany();

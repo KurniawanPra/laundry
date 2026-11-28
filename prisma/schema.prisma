@@ -87,14 +87,14 @@ enum ComplaintStatus {
 }
 
 model Tenant {
-  id           Int                      @id @default(autoincrement())
+  id           Int                     @id @default(autoincrement())
   name         String
-  slug         String                   @unique
-  status       TenantStatus             @default(TRIAL)
+  slug         String                  @unique
+  status       TenantStatus            @default(TRIAL)
   trialEndsAt  DateTime?
   planId       Int?
-  plan         SubscriptionPlan?        @relation(fields: [planId], references: [id], onDelete: SetNull)
-  settings     String?                  @db.Text
+  plan         SubscriptionPlan?       @relation(fields: [planId], references: [id], onDelete: SetNull)
+  settings     String?                 @db.Text
   stores       Store[]
   users        User[]
   customers    Customer[]
@@ -108,8 +108,8 @@ model Tenant {
   cashClosures CashClosure[]
   settingsList AppSetting[]
   overrides    TenantFeatureOverride[]
-  createdAt    DateTime                 @default(now())
-  updatedAt    DateTime                 @updatedAt
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
 
   @@index([status])
   @@index([planId])
@@ -167,36 +167,37 @@ model TenantFeatureOverride {
 }
 
 model Store {
-  id          Int            @id @default(autoincrement())
-  tenantId    Int?
-  tenant      Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  code        String
-  name        String
-  address     String?        @db.Text
-  phone       String?
-  isActive    Boolean        @default(true)
-  ownerId     Int?
-  owner       User?          @relation("StoreOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  users       StoreUser[]
-  orders      Order[]
-  customers   Customer[]
-  services    Service[]
-  speeds      LaundrySpeed[]
-  closures    CashClosure[]
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  id        Int            @id @default(autoincrement())
+  tenantId  Int?
+  tenant    Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code      String
+  name      String
+  address   String?        @db.Text
+  phone     String?
+  isActive  Boolean        @default(true)
+  ownerId   Int?
+  owner     User?          @relation("StoreOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  users     StoreUser[]
+  orders    Order[]
+  customers Customer[]
+  services  Service[]
+  speeds    LaundrySpeed[]
+  closures  CashClosure[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
 
   @@unique([tenantId, code])
+  @@unique([ownerId])
   @@index([tenantId])
 }
 
 model StoreUser {
-  id        Int      @id @default(autoincrement())
-  userId    Int
-  storeId   Int
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  role      UserRole
+  id      Int      @id @default(autoincrement())
+  userId  Int
+  storeId Int
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  store   Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  role    UserRole
 
   @@unique([userId, storeId])
   @@index([userId])
@@ -384,26 +385,26 @@ model Complaint {
 }
 
 model User {
-  id               Int              @id @default(autoincrement())
-  tenantId         Int?
-  tenant           Tenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
-  name             String
-  email            String           @unique
-  passwordHash     String
-  role             UserRole
-  customPermissions String?        @db.Text
-  isActive         Boolean          @default(true)
-  ownedStores      Store[]          @relation("StoreOwner")
-  storeMemberships StoreUser[]
-  sessions         Session[]
-  createdOrders    Order[]          @relation("CreatedOrders")
-  payments         Payment[]        @relation("PaymentStaff")
-  statusLogs       OrderStatusLog[] @relation("StatusLogStaff")
-  complaints       Complaint[]      @relation("ComplaintHandler")
-  cashClosures     CashClosure[]    @relation("CashClosureStaff")
-  settings         AppSetting[]     @relation("SettingUpdater")
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  id                Int              @id @default(autoincrement())
+  tenantId          Int?
+  tenant            Tenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  name              String
+  email             String           @unique
+  passwordHash      String
+  role              UserRole
+  customPermissions String?          @db.Text
+  isActive          Boolean          @default(true)
+  ownedStore        Store?           @relation("StoreOwner")
+  storeMemberships  StoreUser[]
+  sessions          Session[]
+  createdOrders     Order[]          @relation("CreatedOrders")
+  payments          Payment[]        @relation("PaymentStaff")
+  statusLogs        OrderStatusLog[] @relation("StatusLogStaff")
+  complaints        Complaint[]      @relation("ComplaintHandler")
+  cashClosures      CashClosure[]    @relation("CashClosureStaff")
+  settings          AppSetting[]     @relation("SettingUpdater")
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
 
   @@index([tenantId])
 }

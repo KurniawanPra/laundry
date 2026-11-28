@@ -20,8 +20,9 @@ export async function GET() {
     const stores = await prisma.store.findMany({
       where: whereClause,
       include: {
+        tenant: { select: { id: true, name: true, slug: true, status: true } },
         owner: {
-          select: { id: true, name: true, email: true },
+          select: { id: true, tenantId: true, name: true, email: true, isActive: true },
         },
         _count: {
           select: {
@@ -52,6 +53,8 @@ export async function GET() {
 
           return {
             id: store.id,
+            tenantId: store.tenantId,
+            tenant: store.tenant,
             code: store.code,
             name: store.name,
             address: store.address,
@@ -86,104 +89,114 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, storeInputSchema);
   if (parsed.response) return parsed.response;
 
-  const { name, code, address, phone, ownerId, isActive } = parsed.data;
+  const { tenantId, name, code, address, phone, ownerId, isActive } = parsed.data;
 
   try {
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } });
+    if (!tenant) throw new ApiError('Tenant SaaS tidak ditemukan.', 404);
+
     const ownerUser = ownerId
       ? await prisma.user.findUnique({ where: { id: ownerId } })
       : null;
-    if (ownerId && (!ownerUser || ownerUser.role === 'SUPER_OWNER' || ownerUser.tenantId === null)) {
-      throw new ApiError('Pilih akun Pemilik yang terhubung ke tenant.', 400);
-    }
-
-    const effectiveTenantId =
-      auth.user.tenantId ??
-      ownerUser?.tenantId ??
-      1;
-    if (ownerUser && ownerUser.tenantId !== effectiveTenantId) {
-      throw new ApiError('Akun Pemilik harus berasal dari tenant yang sama dengan outlet.', 400);
+    if (ownerId && (
+      !ownerUser ||
+      ownerUser.role !== 'OWNER' ||
+      ownerUser.tenantId !== tenantId ||
+      !ownerUser.isActive
+    )) {
+      throw new ApiError('Pilih akun Owner aktif dari tenant yang dipilih.', 400);
     }
 
     // Pastikan kode toko unik dalam tenant
     const existing = await prisma.store.findFirst({
-      where: { tenantId: effectiveTenantId, code: code.toUpperCase() },
+      where: { tenantId, code: code.toUpperCase() },
     });
     if (existing) {
       throw new ApiError('Kode toko sudah digunakan. Pilih kode lain.', 409);
     }
 
-    // Jika ownerId diberikan, pastikan user ada dan set perannya menjadi OWNER jika belum
-    if (ownerUser && ownerUser.role !== 'OWNER') {
-      await prisma.user.update({
-        where: { id: ownerUser.id },
-        data: { role: 'OWNER' },
+    const newStore = await prisma.$transaction(async (transaction) => {
+      if (ownerId) {
+        const ownerAssignedStore = await transaction.store.findFirst({
+          where: { ownerId },
+          select: { id: true },
+        });
+        const ownerMembership = await transaction.storeUser.findFirst({
+          where: { userId: ownerId, role: 'OWNER' },
+          select: { storeId: true },
+        });
+        if (ownerAssignedStore || ownerMembership) {
+          throw new ApiError('Satu akun Owner hanya dapat ditugaskan ke satu cabang.', 409);
+        }
+      }
+
+      const store = await transaction.store.create({
+        data: {
+          tenantId,
+          name,
+          code: code.toUpperCase(),
+          address: address || null,
+          phone: phone || null,
+          ownerId: ownerId || null,
+          isActive: isActive ?? true,
+        },
+        include: {
+          tenant: { select: { id: true, name: true, slug: true, status: true } },
+          owner: { select: { id: true, tenantId: true, name: true, email: true, isActive: true } },
+        },
       });
-    }
 
-    const newStore = await prisma.store.create({
-      data: {
-        tenantId: effectiveTenantId,
-        name,
-        code: code.toUpperCase(),
-        address: address || null,
-        phone: phone || null,
-        ownerId: ownerId || null,
-        isActive: isActive ?? true,
-      },
-      include: {
-        owner: { select: { id: true, name: true, email: true } },
-      },
-    });
+      const templateServices = await transaction.service.findMany({
+        where: { tenantId, storeId: { not: null } },
+        take: 7,
+        include: { stages: true },
+      });
 
-    // Otomatis salin layanan standar (template) dari Toko Pusat jika ada
-    const templateServices = await prisma.service.findMany({
-      where: { tenantId: effectiveTenantId, storeId: { not: null } },
-      take: 7,
-      include: { stages: true },
-    });
-
-    if (templateServices.length > 0) {
-      for (const tpl of templateServices) {
-        const createdSvc = await prisma.service.create({
+      for (const template of templateServices) {
+        const createdService = await transaction.service.create({
           data: {
-            tenantId: effectiveTenantId,
-            name: tpl.name,
-            unit: tpl.unit,
-            unitCode: tpl.unitCode,
-            price: tpl.price,
-            regularPrice: tpl.regularPrice,
-            expressPrice: tpl.expressPrice,
-            durationHrs: tpl.durationHrs,
-            expressDurationHrs: tpl.expressDurationHrs,
-            isActive: tpl.isActive,
-            storeId: newStore.id,
+            tenantId,
+            name: template.name,
+            unit: template.unit,
+            unitCode: template.unitCode,
+            price: template.price,
+            regularPrice: template.regularPrice,
+            expressPrice: template.expressPrice,
+            durationHrs: template.durationHrs,
+            expressDurationHrs: template.expressDurationHrs,
+            isActive: template.isActive,
+            storeId: store.id,
           },
         });
-
-        if (tpl.stages.length > 0) {
-          await prisma.serviceWorkflowStage.createMany({
-            data: tpl.stages.map((st) => ({
-              serviceId: createdSvc.id,
-              stage: st.stage,
-              position: st.position,
+        if (template.stages.length > 0) {
+          await transaction.serviceWorkflowStage.createMany({
+            data: template.stages.map((stage) => ({
+              serviceId: createdService.id,
+              stage: stage.stage,
+              position: stage.position,
             })),
           });
         }
       }
-    }
 
-    // Buat keanggotaan storeUser jika ownerId ada
-    if (ownerId) {
-      await prisma.storeUser.upsert({
-        where: { userId_storeId: { userId: ownerId, storeId: newStore.id } },
-        update: { role: 'OWNER' },
-        create: { userId: ownerId, storeId: newStore.id, role: 'OWNER' },
-      });
-    }
+      if (ownerId) {
+        await transaction.storeUser.upsert({
+          where: { userId_storeId: { userId: ownerId, storeId: store.id } },
+          update: { role: 'OWNER' },
+          create: { userId: ownerId, storeId: store.id, role: 'OWNER' },
+        });
+      }
+      return store;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return NextResponse.json(newStore, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target;
+      const targetName = Array.isArray(target) ? target.join(',') : String(target ?? '');
+      if (targetName.includes('ownerId')) {
+        return errorResponse(new ApiError('Satu akun Owner hanya dapat ditugaskan ke satu cabang.', 409), '');
+      }
       return errorResponse(new ApiError('Kode toko sudah terdaftar.', 409), '');
     }
     return errorResponse(error, 'Gagal menambahkan toko baru.');

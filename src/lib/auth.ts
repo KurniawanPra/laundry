@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/laundry-domain';
-import { resolveActiveStoreId } from '@/lib/store-access';
+import { resolveActiveStoreId, resolveTenantContext } from '@/lib/store-access';
 
 export const SESSION_COOKIE = 'laundry_session';
 export const ACTIVE_STORE_COOKIE = 'laundry_active_store';
@@ -100,16 +100,6 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
               planId: true,
             },
           },
-          ownedStores: {
-            where: { isActive: true },
-            select: { id: true, code: true, name: true, address: true, isActive: true },
-          },
-          storeMemberships: {
-            where: { store: { isActive: true } },
-            select: {
-              store: { select: { id: true, code: true, name: true, address: true, isActive: true } },
-            },
-          },
         },
       },
     },
@@ -118,8 +108,8 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   if (!session || session.expiresAt <= new Date() || !session.user.isActive) return null;
 
   const rawUser = session.user;
-  const effectiveTenantId = rawUser.tenantId;
-  const effectiveTenant: TenantSummary | null = rawUser.tenant;
+  let effectiveTenantId = rawUser.tenantId;
+  let effectiveTenant: TenantSummary | null = rawUser.tenant;
   const isImpersonating = false;
 
   // Requirement: Cookie impersonasi hanya berlaku untuk Super Owner dan dinonaktifkan sementara sampai Fase 4
@@ -135,9 +125,13 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       orderBy: { name: 'asc' },
     });
   } else if (effectiveTenantId) {
-    // Scoped strictly to the active/effective tenant
+    // Branch Owners can only select outlets assigned to their account.
     accessibleStores = await prisma.store.findMany({
-      where: { tenantId: effectiveTenantId, isActive: true },
+      where: {
+        tenantId: effectiveTenantId,
+        isActive: true,
+        ...(rawUser.role === 'OWNER' ? { ownerId: rawUser.id } : {}),
+      },
       select: { id: true, code: true, name: true, address: true, isActive: true },
       orderBy: { name: 'asc' },
     });
@@ -151,6 +145,27 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   const activeStore = activeStoreId
     ? accessibleStores.find((s) => s.id === activeStoreId) ?? null
     : null;
+
+  if (rawUser.role === 'SUPER_OWNER' && rawUser.tenantId === null && activeStoreId !== null) {
+    const selectedStore = await prisma.store.findUnique({
+      where: { id: activeStoreId },
+      select: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            status: true,
+            trialEndsAt: true,
+            planId: true,
+          },
+        },
+      },
+    });
+    const tenantContext = resolveTenantContext(rawUser, activeStoreId, selectedStore?.tenant ?? null);
+    effectiveTenantId = tenantContext.tenantId;
+    effectiveTenant = tenantContext.tenant;
+  }
 
   let parsedPermissions: string[] = [];
   if (rawUser.customPermissions) {

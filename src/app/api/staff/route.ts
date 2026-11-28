@@ -27,7 +27,7 @@ export async function GET() {
       isActive: true,
       customPermissions: true,
       createdAt: true,
-      ownedStores: { select: { id: true, name: true, code: true } },
+      ownedStore: { select: { id: true, name: true, code: true } },
       storeMemberships: {
         select: {
           store: { select: { id: true, name: true, code: true } },

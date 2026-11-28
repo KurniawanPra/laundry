@@ -16,6 +16,7 @@ Aplikasi web kasir dan pelacakan operasional laundry. Antarmuka berbahasa Indone
 - **Komplain**: catat luntur, hilang, rusak, atau lainnya dan perbarui status penanganan.
 - **Laporan dan tutup kas**: rekap harian menurut metode bayar, jumlah pesanan, uang tunai fisik, dan selisih kas per petugas.
 - **Data Master Pemilik**: halaman terpisah untuk layanan, pengguna, dan kecepatan laundry. Kecepatan memiliki pengali tarif dan durasi yang dapat ditambah atau diubah.
+- **Administrasi SaaS Super Owner**: halaman sidebar **Kelola Cabang & Toko** untuk mengelola tenant dan cabang, serta halaman terpisah **Master Data Pemilik** untuk CRUD akun login dan penugasan pemilik ke cabang. Satu akun Owner hanya dapat ditugaskan ke satu cabang dan aksesnya dibatasi pada cabang tersebut. Cabang dan akun Owner dinonaktifkan secara non-destruktif agar riwayat operasional tetap tersimpan.
 - **Pengaturan Pemilik**: ambang peringatan cucian belum diambil.
 - **Akun dan hak akses**: Pemilik, Kasir, dan Petugas cuci. Sesi memakai cookie HttpOnly; kata sandi di-hash.
 - **Sinkronisasi lintas perangkat**: perangkat memakai server dan basis data yang sama. Daftar pesanan diperbarui setiap 30 detik dan saat tab aktif kembali.
@@ -52,7 +53,7 @@ Persyaratan: Node.js/npm, MySQL (misalnya Laragon), dan database `laundry_db`. J
    Copy-Item .env.example .env
    ```
 
-   Buka `.env`, lalu sesuaikan `DATABASE_URL` dengan username dan kata sandi MySQL lokal. Isi `SUPER_OWNER_EMAIL`, `SUPER_OWNER_PASSWORD`, `OWNER_NAME`, `OWNER_EMAIL`, dan `OWNER_PASSWORD` dengan akun yang berbeda; kedua kata sandi minimal 12 karakter. Jika kata sandi MySQL berisi karakter khusus seperti `@`, `:`, `/`, atau `#`, encode karakter tersebut untuk URL.
+   Buka `.env`, lalu sesuaikan `DATABASE_URL` dengan username dan kata sandi MySQL lokal. Isi kredensial Super Owner dan dua Owner (`SUPER_OWNER_*`, `OWNER_*`, dan `OWNER2_*`) dengan email berbeda serta kata sandi kuat minimal 12 karakter. Ganti placeholder tenant/toko kedua bila diperlukan. Jangan gunakan nilai placeholder di deployment. Jika kata sandi MySQL berisi karakter khusus seperti `@`, `:`, `/`, atau `#`, encode karakter tersebut untuk URL.
 
 4. Buat Prisma Client, terapkan migrasi, dan isi data awal:
 
@@ -62,7 +63,7 @@ Persyaratan: Node.js/npm, MySQL (misalnya Laragon), dan database `laundry_db`. J
    npx prisma db seed
    ```
 
-   Seed membuat layanan dan kecepatan awal serta akun Super Owner dan Pemilik dari `.env`. Akun yang sudah ada tidak diubah atau diaktifkan ulang oleh seed; perubahan kata sandi dan status akun dilakukan melalui prosedur pengelolaan akun. Seed tidak lagi membuat akun petugas contoh dengan kata sandi bawaan. Pada database yang pernah memakai seed lama, audit dan rotasi/nonaktifkan akun contoh lama secara manual sebelum produksi.
+   Seed memastikan ada dua tenant SaaS beserta toko dan Owner masing-masing, serta satu akun Super Owner global, semuanya dari `.env`. Seed mengisi katalog contoh layanan dan kecepatan untuk kedua tenant. Akun yang sudah ada tidak diubah atau diaktifkan ulang oleh seed; perubahan kata sandi dan status akun dilakukan melalui prosedur pengelolaan akun. Seed tidak membuat akun pelanggan dengan kata sandi: pelanggan saat ini hanya berupa data kontak dan belum memiliki role, portal, atau alur login. Seed tidak lagi membuat akun petugas contoh dengan kata sandi bawaan. Pada database yang pernah memakai seed lama, outlet dan data lama dipertahankan; tinjau outlet lama agar jumlah tenant/outlet sesuai sebelum produksi.
 
    Migrasi Prisma:
 
@@ -126,6 +127,11 @@ Sambungkan ponsel ke Wi-Fi yang sama dan buka `http://ALAMAT-IP-KOMPUTER:3000`. 
 | `GET`, `PATCH` | `/api/settings` | Ambang cucian belum diambil |
 | `GET` | `/api/reports/daily`, `/api/reports/dashboard` | Laporan dan tindakan dashboard |
 | `GET`, `POST` | `/api/cash-closures` | Rekap dan tutup kas harian |
+| `GET` | `/api/tenants` | Daftar tenant SaaS (Super Owner) |
+| `GET`, `POST` | `/api/stores/owners` | Daftar atau buat akun Owner cabang (Super Owner) |
+| `PATCH`, `DELETE` | `/api/stores/owners/[id]` | Ubah kredensial atau nonaktifkan akun Owner (Super Owner) |
+
+Pengelolaan tenant, pemilihan akun Owner, dan penonaktifan cabang hanya tersedia untuk Super Owner. Penghapusan cabang/akun Owner menonaktifkan akses dan mencabut sesi login; order, pembayaran, serta riwayat tidak dihapus.
 
 ## Validasi
 

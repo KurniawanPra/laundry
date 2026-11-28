@@ -33,7 +33,8 @@ const desktopItems = [
   { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER'] },
   { label: 'Pesanan', href: '/orders', icon: ClipboardList, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER', 'WASHER'] },
   { label: 'Pelanggan', href: '/customers', icon: Users, roles: ['SUPER_OWNER', 'OWNER', 'PETUGAS', 'CASHIER'] },
-  { label: 'Kelola Toko', href: '/stores', icon: Store, roles: ['SUPER_OWNER'] },
+  { label: 'Kelola Cabang & Toko', href: '/stores', icon: Store, roles: ['SUPER_OWNER'] },
+  { label: 'Master Data Pemilik', href: '/master-data/owners', icon: Users, roles: ['SUPER_OWNER'] },
   { label: 'Laporan', href: '/reports', icon: BarChart3, roles: ['SUPER_OWNER', 'OWNER', 'CASHIER'] },
   { label: 'Pengaturan', href: '/settings', icon: Settings, roles: ['SUPER_OWNER', 'OWNER'] },
 ] as const;
@@ -226,7 +227,10 @@ export default function AppShell({ user, children }: { user: AppUser; children: 
   const [moreOpen, setMoreOpen] = useState(false);
   const [masterDataOpen, setMasterDataOpen] = useState<boolean | null>(null);
   const [switchingStore, setSwitchingStore] = useState(false);
-  const masterDataExpanded = masterDataOpen ?? pathname.startsWith('/master-data');
+  const isMasterDataActive = masterDataItems.some(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+  );
+  const masterDataExpanded = masterDataOpen ?? isMasterDataActive;
   const [logoutError, setLogoutError] = useState('');
 
   const visibleItems = desktopItems.filter((item) =>
@@ -249,6 +253,10 @@ export default function AppShell({ user, children }: { user: AppUser; children: 
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.error || 'Gagal beralih cabang.');
+      }
+      if (val === 'all' && pathname !== '/') {
+        router.replace('/');
+        return;
       }
       window.location.reload();
     } catch (err) {
@@ -330,9 +338,9 @@ export default function AppShell({ user, children }: { user: AppUser; children: 
                   type="button"
                   aria-expanded={masterDataExpanded}
                   aria-controls="master-data-links"
-                  onClick={() => setMasterDataOpen((open) => !(open ?? pathname.startsWith('/master-data')))}
+                  onClick={() => setMasterDataOpen((open) => !(open ?? isMasterDataActive))}
                   className={`flex min-h-11 w-full items-center gap-3 border-l-4 px-3 text-left text-sm transition ${
-                    pathname.startsWith('/master-data')
+                    isMasterDataActive
                       ? 'border-cyan-700 bg-cyan-50 font-semibold text-cyan-900 dark:border-cyan-500 dark:bg-cyan-950/60 dark:text-cyan-300'
                       : 'border-transparent text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
                   }`}
@@ -454,7 +462,7 @@ export default function AppShell({ user, children }: { user: AppUser; children: 
               </button>
               {moreOpen && (
                 <div className="absolute bottom-full right-2 mb-2 w-52 rounded-[var(--radius-control)] border border-neutral-300 bg-white p-2 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
-                  {visibleItems.filter((item) => item.href === '/reports' || item.href === '/settings' || item.href === '/stores').map((item) => {
+                  {visibleItems.filter((item) => item.href === '/reports' || item.href === '/settings' || item.href === '/stores' || item.href === '/master-data/owners').map((item) => {
                     const Icon = item.icon;
                     return (
                       <Link key={item.href} href={item.href} onClick={() => setMoreOpen(false)} className="flex min-h-11 items-center gap-3 px-3 text-sm text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800">

@@ -22,7 +22,8 @@ export async function GET(_request: Request, context: Context) {
     const store = await prisma.store.findUnique({
       where: { id: storeId },
       include: {
-        owner: { select: { id: true, name: true, email: true } },
+        tenant: { select: { id: true, name: true, slug: true, status: true } },
+        owner: { select: { id: true, tenantId: true, name: true, email: true, isActive: true } },
         users: {
           include: {
             user: { select: { id: true, name: true, email: true, role: true, isActive: true } },
@@ -70,40 +71,70 @@ export async function PATCH(request: Request, context: Context) {
         const ownerUser = await prisma.user.findUnique({ where: { id: parsed.data.ownerId } });
         if (
           !ownerUser ||
-          ownerUser.role === 'SUPER_OWNER' ||
-          ownerUser.tenantId === null ||
+          ownerUser.role !== 'OWNER' ||
+          !ownerUser.isActive ||
           ownerUser.tenantId !== existing.tenantId
         ) {
-          throw new ApiError('Pilih akun Pemilik dari tenant outlet yang sama.', 400);
+          throw new ApiError('Pilih akun Owner aktif dari tenant outlet yang sama.', 400);
         }
         data.owner = { connect: { id: parsed.data.ownerId } };
-
-        // Pastikan role owner disetel
-        if (ownerUser.role !== 'OWNER') {
-          await prisma.user.update({
-            where: { id: parsed.data.ownerId },
-            data: { role: 'OWNER' },
-          });
-        }
-
-        await prisma.storeUser.upsert({
-          where: { userId_storeId: { userId: parsed.data.ownerId, storeId } },
-          update: { role: 'OWNER' },
-          create: { userId: parsed.data.ownerId, storeId, role: 'OWNER' },
-        });
       }
     }
 
-    const updated = await prisma.store.update({
-      where: { id: storeId },
-      data,
-      include: {
-        owner: { select: { id: true, name: true, email: true } },
-      },
-    });
+    const updated = await prisma.$transaction(async (transaction) => {
+      if (parsed.data.ownerId !== undefined && parsed.data.ownerId !== null) {
+        const ownerAssignedStore = await transaction.store.findFirst({
+          where: { ownerId: parsed.data.ownerId, id: { not: storeId } },
+          select: { id: true },
+        });
+        const ownerMembership = await transaction.storeUser.findFirst({
+          where: {
+            userId: parsed.data.ownerId,
+            role: 'OWNER',
+            storeId: { not: storeId },
+          },
+          select: { storeId: true },
+        });
+        if (ownerAssignedStore || ownerMembership) {
+          throw new ApiError('Satu akun Owner hanya dapat ditugaskan ke satu cabang.', 409);
+        }
+      }
+
+      const store = await transaction.store.update({
+        where: { id: storeId },
+        data,
+        include: {
+          tenant: { select: { id: true, name: true, slug: true, status: true } },
+          owner: { select: { id: true, tenantId: true, name: true, email: true, isActive: true } },
+        },
+      });
+
+      if (parsed.data.ownerId !== undefined) {
+        if (existing.ownerId !== null && existing.ownerId !== parsed.data.ownerId) {
+          await transaction.storeUser.deleteMany({
+            where: { userId: existing.ownerId, storeId, role: 'OWNER' },
+          });
+        }
+        if (parsed.data.ownerId !== null) {
+          await transaction.storeUser.upsert({
+            where: { userId_storeId: { userId: parsed.data.ownerId, storeId } },
+            update: { role: 'OWNER' },
+            create: { userId: parsed.data.ownerId, storeId, role: 'OWNER' },
+          });
+        }
+      }
+      return store;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target;
+      const targetName = Array.isArray(target) ? target.join(',') : String(target ?? '');
+      if (targetName.includes('ownerId')) {
+        return errorResponse(new ApiError('Satu akun Owner hanya dapat ditugaskan ke satu cabang.', 409), '');
+      }
+    }
     return errorResponse(error, 'Gagal memperbarui toko.');
   }
 }
