@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { AlertCircle, Pencil, Plus, Save, X } from 'lucide-react';
 import { useCurrentUser } from '@/components/AppShell';
 import { Button, Dialog, Input } from '@/components/ui';
@@ -22,14 +24,14 @@ type Staff = {
   id: number;
   name: string;
   email: string;
-  role: 'OWNER' | 'PETUGAS' | 'CASHIER' | 'WASHER';
+  role: 'PETUGAS' | 'CASHIER' | 'WASHER';
   isActive: boolean;
 };
 type AppSettings = { uncollectedReadyDays: number };
 type Speed = { id: number; name: string; priceMultiplier: number; durationMultiplier: number; isActive: boolean };
 type ServiceForm = Omit<Service, 'id' | 'stages' | 'expressPrice' | 'expressDurationHrs'> & { stages: Stage[] };
 type SpeedForm = Omit<Speed, 'id'>;
-type SettingsSection = 'settings' | 'services' | 'users' | 'speeds';
+type SettingsSection = 'settings' | 'services' | 'new-service' | 'users' | 'speeds';
 
 const stages: { value: Stage; label: string }[] = [
   { value: 'WASHING', label: 'Dicuci' },
@@ -51,12 +53,15 @@ function blankService(): ServiceForm {
 }
 
 export default function SettingsClient({ section = 'settings' }: { section?: SettingsSection }) {
+  const router = useRouter();
   const currentUser = useCurrentUser();
   const [services, setServices] = useState<Service[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [speeds, setSpeeds] = useState<Speed[]>([]);
   const [settings, setSettings] = useState<AppSettings>({ uncollectedReadyDays: 7 });
-  const [serviceForm, setServiceForm] = useState<ServiceForm | null>(null);
+  const [serviceForm, setServiceForm] = useState<ServiceForm | null>(() =>
+    section === 'new-service' ? blankService() : null,
+  );
   const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
   const [speedForm, setSpeedForm] = useState<SpeedForm | null>(null);
   const [editingSpeedId, setEditingSpeedId] = useState<number | null>(null);
@@ -79,7 +84,7 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
   const refresh = useCallback(async () => {
     try {
       const [serviceResponse, staffResponse, settingsResponse, speedResponse] = await Promise.all([
-        section === 'services' ? fetch('/api/services', { cache: 'no-store' }) : undefined,
+        section === 'services' || section === 'new-service' ? fetch('/api/services', { cache: 'no-store' }) : undefined,
         section === 'users' ? fetch('/api/staff', { cache: 'no-store' }) : undefined,
         section === 'settings' ? fetch('/api/settings', { cache: 'no-store' }) : undefined,
         section === 'speeds' ? fetch('/api/speeds', { cache: 'no-store' }) : undefined,
@@ -136,6 +141,10 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Gagal menyimpan layanan.');
+      if (section === 'new-service') {
+        router.replace('/master-data/services');
+        return;
+      }
       setServiceForm(null);
       setEditingServiceId(null);
       setNotice('Layanan berhasil disimpan.');
@@ -284,12 +293,14 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
         <h1 className="text-2xl font-semibold">{{
           settings: 'Pengaturan',
           services: 'Master layanan',
+          'new-service': 'Tambah layanan',
           users: 'Master pengguna',
           speeds: 'Master kecepatan laundry',
         }[section]}</h1>
         <p className="mt-1 text-sm text-neutral-600">{{
           settings: 'Atur ambang peringatan cucian yang belum diambil.',
           services: 'Kelola jenis layanan dan tahapan produksinya.',
+          'new-service': 'Isi detail layanan yang akan ditambahkan ke master layanan.',
           users: 'Kelola akun petugas dan hak akses.',
           speeds: 'Atur pilihan kecepatan; tarif dan estimasi dihitung dari pengali di sini.',
         }[section]}</p>
@@ -303,7 +314,7 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
           {section === 'services' && <section className="space-y-4">
             <header className="flex flex-wrap items-center justify-between gap-3">
               <div><h2 className="text-xl font-semibold">Daftar layanan</h2><p className="text-sm text-neutral-600">Tarif dan durasi dasar dikalikan sesuai kecepatan yang dipilih saat transaksi.</p></div>
-              {!serviceForm && <button type="button" onClick={() => editService(null)} className="inline-flex min-h-11 items-center gap-2 bg-cyan-800 px-4 text-sm font-semibold text-white hover:bg-cyan-900"><Plus size={20} />Tambah layanan</button>}
+              <Link href="/master-data/services/new" className="inline-flex min-h-11 items-center gap-2 bg-cyan-800 px-4 text-sm font-semibold text-white hover:bg-cyan-900"><Plus size={20} />Tambah layanan</Link>
             </header>
 
             {serviceForm && (
@@ -336,6 +347,24 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
                   </tr>)}</tbody>
                 </table>
               </div>
+            )}
+          </section>}
+
+          {section === 'new-service' && <section className="space-y-4">
+            {serviceForm && (
+              <form onSubmit={saveService} className="space-y-4 rounded-[var(--radius-control)] border border-neutral-300 bg-white p-4 sm:p-6">
+                <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">Layanan baru</h2><button type="button" onClick={() => router.replace('/master-data/services')} aria-label="Tutup formulir layanan" className="flex min-h-11 min-w-11 items-center justify-center hover:bg-neutral-100"><X size={20} /></button></div>
+                {formError && <p role="alert" className="text-sm text-red-900">{formError}</p>}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <label className="text-sm font-medium">Nama layanan<input required maxLength={191} value={serviceForm.name} onChange={(event) => setServiceForm({ ...serviceForm, name: event.target.value })} className="mt-1 min-h-11 w-full border border-neutral-400 px-3 text-base" /></label>
+                  <label className="text-sm font-medium">Satuan harga<select value={serviceForm.unitCode} onChange={(event) => setServiceForm({ ...serviceForm, unitCode: event.target.value as UnitCode })} className="mt-1 min-h-11 w-full border border-neutral-400 bg-white px-3 text-base">{Object.entries(unitLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+                  <label className="text-sm font-medium">Tarif dasar (Rp)<input type="number" min="0" step="1" required value={serviceForm.regularPrice} onChange={(event) => setServiceForm({ ...serviceForm, regularPrice: Number(event.target.value) })} className="mt-1 min-h-11 w-full border border-neutral-400 px-3 text-base tabular-nums" /></label>
+                  <label className="text-sm font-medium">Durasi dasar (jam)<input type="number" min="1" max="8760" required value={serviceForm.durationHrs} onChange={(event) => setServiceForm({ ...serviceForm, durationHrs: Number(event.target.value) })} className="mt-1 min-h-11 w-full border border-neutral-400 px-3 text-base" /></label>
+                </div>
+                <fieldset><legend className="text-sm font-medium">Tahap produksi yang dibutuhkan</legend><div className="mt-2 flex flex-wrap gap-4">{stages.map((stage) => <label key={stage.value} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={serviceForm.stages.includes(stage.value)} onChange={(event) => setServiceForm({ ...serviceForm, stages: event.target.checked ? [...serviceForm.stages, stage.value] : serviceForm.stages.filter((item) => item !== stage.value) })} className="h-4 w-4" />{stage.label}</label>)}</div></fieldset>
+                <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={serviceForm.isActive} onChange={(event) => setServiceForm({ ...serviceForm, isActive: event.target.checked })} className="h-4 w-4" />Layanan aktif dan dapat dipilih untuk transaksi</label>
+                <div className="flex flex-wrap gap-2"><button type="submit" disabled={savingService} className="inline-flex min-h-11 items-center gap-2 bg-cyan-800 px-4 text-sm font-semibold text-white hover:bg-cyan-900 disabled:opacity-50"><Save size={16} />{savingService ? 'Menyimpan...' : 'Simpan layanan'}</button><button type="button" onClick={() => router.replace('/master-data/services')} className="min-h-11 border border-neutral-400 px-4 text-sm">Batal</button></div>
+              </form>
             )}
           </section>}
 
@@ -481,7 +510,6 @@ export default function SettingsClient({ section = 'settings' }: { section?: Set
                               onChange={(event) => void updateStaff(member.id, { role: event.target.value as Staff['role'] })}
                               className="min-h-11 rounded-[var(--radius-control)] border border-neutral-400 bg-white px-2 text-neutral-900 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
                             >
-                              <option value="OWNER">Pemilik</option>
                               <option value="PETUGAS">Petugas</option>
                               <option value="CASHIER">Kasir</option>
                               <option value="WASHER">Petugas cuci</option>

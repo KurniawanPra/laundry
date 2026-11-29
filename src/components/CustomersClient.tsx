@@ -52,7 +52,6 @@ export default function CustomersClient() {
   }, [search, startDate, endDate]);
 
   useEffect(() => {
-    setPage(1);
     const timer = window.setTimeout(() => { void refresh(); }, 0);
     return () => window.clearTimeout(timer);
   }, [refresh, retry]);
@@ -98,6 +97,7 @@ export default function CustomersClient() {
   }
 
   function clearDateFilter() {
+    setPage(1);
     setStartDate('');
     setEndDate('');
   }
@@ -159,7 +159,10 @@ export default function CustomersClient() {
             <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 dark:text-neutral-400" />
             <Input
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setPage(1);
+                setSearch(event.target.value);
+              }}
               placeholder="Cari nama atau nomor telepon"
               className="pl-10 text-sm"
             />
@@ -173,7 +176,10 @@ export default function CustomersClient() {
                 id="customer-start-date"
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  setPage(1);
+                  setStartDate(e.target.value);
+                }}
                 className="bg-transparent text-xs font-medium text-neutral-800 outline-none dark:text-neutral-200"
               />
             </div>
@@ -183,7 +189,10 @@ export default function CustomersClient() {
                 id="customer-end-date"
                 type="date"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  setPage(1);
+                  setEndDate(e.target.value);
+                }}
                 className="bg-transparent text-xs font-medium text-neutral-800 outline-none dark:text-neutral-200"
               />
             </div>

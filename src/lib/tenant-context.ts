@@ -1,5 +1,4 @@
 import { prisma } from '@/lib/prisma';
-import type { PrismaClient } from '@prisma/client';
 
 /**
  * Returns a Prisma client instance scoped strictly to a specific tenantId.
@@ -11,29 +10,29 @@ export function getTenantPrisma(tenantId: number) {
     query: {
       customer: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
-        async findUnique({ args, query }) {
+        async findUnique({ args }) {
           return prisma.customer.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
           });
         },
         async count({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
         async update({ args, query }) {
           const exists = await prisma.customer.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -43,7 +42,7 @@ export function getTenantPrisma(tenantId: number) {
         },
         async delete({ args, query }) {
           const exists = await prisma.customer.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -54,30 +53,30 @@ export function getTenantPrisma(tenantId: number) {
       },
       order: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
-        async findUnique({ args, query }) {
+        async findUnique({ args }) {
           return prisma.order.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             include: args.include,
           });
         },
         async count({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
         async update({ args, query }) {
           const exists = await prisma.order.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -87,7 +86,7 @@ export function getTenantPrisma(tenantId: number) {
         },
         async delete({ args, query }) {
           const exists = await prisma.order.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -98,26 +97,26 @@ export function getTenantPrisma(tenantId: number) {
       },
       service: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
-        async findUnique({ args, query }) {
+        async findUnique({ args }) {
           return prisma.service.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             include: args.include,
           });
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
         async update({ args, query }) {
           const exists = await prisma.service.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -128,26 +127,26 @@ export function getTenantPrisma(tenantId: number) {
       },
       store: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
-        async findUnique({ args, query }) {
+        async findUnique({ args }) {
           return prisma.store.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             include: args.include,
           });
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
         async update({ args, query }) {
           const exists = await prisma.store.findFirst({
-            where: { ...(args.where as any), tenantId },
+            where: { ...args.where, tenantId },
             select: { id: true },
           });
           if (!exists) {
@@ -158,29 +157,29 @@ export function getTenantPrisma(tenantId: number) {
       },
       laundrySpeed: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
       },
       cashClosure: {
         async findMany({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async findFirst({ args, query }) {
-          args.where = { ...(args.where as any), tenantId };
+          args.where = { ...args.where, tenantId };
           return query(args);
         },
         async create({ args, query }) {
-          args.data = { ...(args.data as any), tenantId };
+          Object.assign(args.data, { tenantId });
           return query(args);
         },
       },

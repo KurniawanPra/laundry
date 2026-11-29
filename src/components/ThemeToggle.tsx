@@ -1,7 +1,24 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Moon, Sun } from 'lucide-react';
+
+function subscribeToThemeChanges(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class'],
+  });
+  return () => observer.disconnect();
+}
+
+function getThemeSnapshot() {
+  return document.documentElement.classList.contains('dark');
+}
+
+function getServerThemeSnapshot() {
+  return false;
+}
 
 export default function ThemeToggle({
   className = '',
@@ -10,46 +27,25 @@ export default function ThemeToggle({
   className?: string;
   showLabel?: boolean;
 }) {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const isDark = document.documentElement.classList.contains('dark');
-    setTheme(isDark ? 'dark' : 'light');
-    setMounted(true);
-  }, []);
+  const isDark = useSyncExternalStore(
+    subscribeToThemeChanges,
+    getThemeSnapshot,
+    getServerThemeSnapshot,
+  );
 
   function toggleTheme() {
-    const nextTheme = theme === 'light' ? 'dark' : 'light';
-    setTheme(nextTheme);
-    if (nextTheme === 'dark') {
+    if (!isDark) {
       document.documentElement.classList.add('dark');
       try {
         localStorage.setItem('theme', 'dark');
-      } catch (_) {}
+      } catch {}
     } else {
       document.documentElement.classList.remove('dark');
       try {
         localStorage.setItem('theme', 'light');
-      } catch (_) {}
+      } catch {}
     }
   }
-
-  if (!mounted) {
-    return (
-      <button
-        type="button"
-        disabled
-        aria-label="Memuat tema..."
-        className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-neutral-300 text-neutral-500 opacity-60 ${className}`}
-      >
-        <Moon size={18} aria-hidden />
-        {showLabel && <span className="ml-2 text-sm">Mode gelap</span>}
-      </button>
-    );
-  }
-
-  const isDark = theme === 'dark';
 
   return (
     <button

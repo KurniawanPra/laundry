@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { canAssignPermissionToStaff } from '@/lib/rbac';
 import { prisma } from '@/lib/prisma';
+import { getAccessibleStoreIds } from '@/lib/store-access';
 import { staffUpdateSchema } from '@/lib/laundry-validation';
 
 export async function PATCH(
@@ -24,23 +25,23 @@ export async function PATCH(
   const data = parsed.data;
 
   try {
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
     const target = await prisma.user.findFirst({
-      where: { id, tenantId: auth.tenantId },
+      where: {
+        id,
+        tenantId: auth.tenantId,
+        storeMemberships: {
+          some: { storeId: { in: accessibleStoreIds ?? [] } },
+        },
+      },
     });
     if (!target) throw new ApiError('Akun petugas tidak ditemukan atau bukan milik tenant Anda.', 404);
+    if (target.role === 'OWNER') {
+      throw new ApiError('Akun Owner dikelola melalui Master Data Pemilik.', 403);
+    }
 
     if (target.id === auth.user.id && (data.isActive === false || data.role !== undefined)) {
       throw new ApiError('Anda tidak dapat menonaktifkan atau menurunkan peran akun sendiri.', 400);
-    }
-    if (
-      target.role === 'OWNER' &&
-      target.isActive &&
-      (data.isActive === false || data.role !== undefined)
-    ) {
-      const activeOwners = await prisma.user.count({
-        where: { tenantId: auth.tenantId, role: 'OWNER', isActive: true },
-      });
-      if (activeOwners <= 1) throw new ApiError('Minimal harus ada satu akun Pemilik aktif.', 409);
     }
 
     let customPermissionsData: string | undefined;
@@ -63,22 +64,31 @@ export async function PATCH(
       customPermissionsData = JSON.stringify(data.customPermissions);
     }
 
-    const user = await prisma.user.update({
-      where: { id },
-      data: {
-        name: data.name,
-        role: data.role,
-        isActive: data.isActive,
-        ...(customPermissionsData !== undefined ? { customPermissions: customPermissionsData } : {}),
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        isActive: true,
-        customPermissions: true,
-      },
+    const user = await prisma.$transaction(async (transaction) => {
+      const updated = await transaction.user.update({
+        where: { id },
+        data: {
+          name: data.name,
+          role: data.role,
+          isActive: data.isActive,
+          ...(customPermissionsData !== undefined ? { customPermissions: customPermissionsData } : {}),
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          customPermissions: true,
+        },
+      });
+      if (data.role !== undefined) {
+        await transaction.storeUser.updateMany({
+          where: { userId: id, storeId: { in: accessibleStoreIds ?? [] } },
+          data: { role: data.role },
+        });
+      }
+      return updated;
     });
     return NextResponse.json(user);
   } catch (error) {

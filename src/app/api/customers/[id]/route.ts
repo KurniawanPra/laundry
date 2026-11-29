@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
+import { getAccessibleStoreIds } from '@/lib/store-access';
 import { customerUpdateSchema } from '@/lib/laundry-validation';
 
 export async function PATCH(
@@ -26,6 +27,8 @@ export async function PATCH(
     if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
       customerWhere.tenantId = auth.user.tenantId ?? -1;
     }
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+    if (accessibleStoreIds !== null) customerWhere.storeId = { in: accessibleStoreIds };
     const target = await prisma.customer.findFirst({ where: customerWhere });
     if (!target) throw new ApiError('Pelanggan tidak ditemukan.', 404);
 

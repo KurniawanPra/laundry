@@ -2,6 +2,12 @@ import type { CurrentUser } from '@/lib/auth';
 
 type StoreAccessUser = Pick<CurrentUser, 'role' | 'tenantId' | 'activeStoreId' | 'stores'>;
 
+export function getStoreAssignmentFilter(user: Pick<CurrentUser, 'id' | 'role'>) {
+  if (user.role === 'OWNER') return { ownerId: user.id };
+  if (user.role === 'SUPER_OWNER') return {};
+  return { users: { some: { userId: user.id } } };
+}
+
 export function resolveTenantContext(
   user: Pick<CurrentUser, 'role' | 'tenantId' | 'tenant'>,
   activeStoreId: number | null,

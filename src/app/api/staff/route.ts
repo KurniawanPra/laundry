@@ -5,7 +5,7 @@ import { getFeatureLimit } from '@/lib/entitlements';
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import { canAssignPermissionToStaff } from '@/lib/rbac';
-import { canAccessStore } from '@/lib/store-access';
+import { canAccessStore, getAccessibleStoreIds } from '@/lib/store-access';
 import { staffInputSchema } from '@/lib/laundry-validation';
 
 export async function GET() {
@@ -16,6 +16,11 @@ export async function GET() {
   if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
     staffWhere.tenantId = auth.user.tenantId ?? -1;
   }
+  staffWhere.role = { not: 'OWNER' };
+  const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+  staffWhere.storeMemberships = {
+    some: { storeId: { in: accessibleStoreIds ?? [] } },
+  };
 
   const staff = await prisma.user.findMany({
     where: staffWhere,
@@ -67,7 +72,10 @@ export async function POST(request: Request) {
 
     const staffLimit = await getFeatureLimit(effectiveTenantId, 'staff.limit');
     const targetStoreId = parsed.data.storeId ?? auth.user.activeStoreId ?? (auth.user.stores[0]?.id ?? null);
-    if (targetStoreId !== null && !canAccessStore(auth.user, targetStoreId)) {
+    if (targetStoreId === null) {
+      throw new ApiError('Pilih outlet sebelum menambahkan akun staf.', 409);
+    }
+    if (!canAccessStore(auth.user, targetStoreId)) {
       throw new ApiError('Outlet tidak ditemukan atau tidak dapat diakses.', 403);
     }
     const passwordHash = await hashPassword(parsed.data.password);
@@ -92,13 +100,9 @@ export async function POST(request: Request) {
           passwordHash,
           role: parsed.data.role,
           customPermissions: parsed.data.customPermissions ? JSON.stringify(parsed.data.customPermissions) : null,
-          ...(targetStoreId
-            ? {
-                storeMemberships: {
-                  create: { storeId: targetStoreId, role: parsed.data.role },
-                },
-              }
-            : {}),
+          storeMemberships: {
+            create: { storeId: targetStoreId, role: parsed.data.role },
+          },
         },
         select: {
           id: true,

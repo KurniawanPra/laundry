@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/lib/api-utils';
 import { prisma } from '@/lib/prisma';
+import { getAccessibleStoreIds } from '@/lib/store-access';
 import { customerCreateSchema } from '@/lib/laundry-validation';
 
 export async function GET(request: Request) {
@@ -18,6 +19,8 @@ export async function GET(request: Request) {
     if (auth.user.role !== 'SUPER_OWNER' || auth.user.tenantId) {
       where.tenantId = auth.user.tenantId ?? -1;
     }
+    const accessibleStoreIds = getAccessibleStoreIds(auth.user);
+    if (accessibleStoreIds !== null) where.storeId = { in: accessibleStoreIds };
     if (search) {
       where.OR = [
         { name: { contains: search } },
@@ -56,7 +59,11 @@ export async function POST(request: Request) {
   if (parsed.response) return parsed.response;
 
   try {
-    const effectiveTenantId = auth.user.tenantId ?? 1;
+    const effectiveTenantId = auth.tenantId;
+    const targetStoreId = auth.user.activeStoreId ?? (auth.user.stores[0]?.id ?? null);
+    if (targetStoreId === null) {
+      throw new ApiError('Pilih outlet sebelum menambahkan pelanggan.', 409);
+    }
     const existing = await prisma.customer.findFirst({
       where: {
         tenantId: effectiveTenantId,
@@ -64,7 +71,6 @@ export async function POST(request: Request) {
       },
     });
     if (existing) throw new ApiError('Nomor telepon sudah terdaftar untuk toko Anda.', 409);
-    const targetStoreId = auth.user.activeStoreId ?? (auth.user.stores[0]?.id ?? null);
     const customer = await prisma.customer.create({
       data: {
         ...parsed.data,

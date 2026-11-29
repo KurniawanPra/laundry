@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/laundry-domain';
-import { resolveActiveStoreId, resolveTenantContext } from '@/lib/store-access';
+import { getStoreAssignmentFilter, resolveActiveStoreId, resolveTenantContext } from '@/lib/store-access';
 
 export const SESSION_COOKIE = 'laundry_session';
 export const ACTIVE_STORE_COOKIE = 'laundry_active_store';
@@ -130,7 +130,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       where: {
         tenantId: effectiveTenantId,
         isActive: true,
-        ...(rawUser.role === 'OWNER' ? { ownerId: rawUser.id } : {}),
+        ...getStoreAssignmentFilter(rawUser),
       },
       select: { id: true, code: true, name: true, address: true, isActive: true },
       orderBy: { name: 'asc' },

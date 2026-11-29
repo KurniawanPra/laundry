@@ -5,6 +5,7 @@ import { ApiError, errorResponse, parseJsonBody, requireTenantApiUser } from '@/
 import { calculateOrderTotals, DomainError, getPaymentStatus, getSpeedPricing } from '@/lib/laundry-domain';
 import { checkMonthlyOrderQuota } from '@/lib/entitlements';
 import { prisma } from '@/lib/prisma';
+import { requirePermission } from '@/lib/rbac';
 import { canAccessStore, getAccessibleStoreIds } from '@/lib/store-access';
 import { createOrderSchema } from '@/lib/laundry-validation';
 
@@ -63,6 +64,10 @@ export async function POST(request: Request) {
   const phone = input.customer?.phone ?? input.customerPhone;
   if (!name || !phone) {
     return NextResponse.json({ error: 'Nama dan nomor telepon pelanggan wajib diisi.' }, { status: 400 });
+  }
+  if (input.initialPayment || input.paymentStatus === 'PAID') {
+    const paymentPermissionError = await requirePermission(auth.user, 'payment.receive');
+    if (paymentPermissionError) return paymentPermissionError;
   }
 
   const tenantId = auth.tenantId;

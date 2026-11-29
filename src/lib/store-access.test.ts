@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canAccessStore, getAccessibleStoreIds, resolveActiveStoreId, resolveTenantContext } from './store-access';
+import {
+  canAccessStore,
+  getAccessibleStoreIds,
+  getStoreAssignmentFilter,
+  resolveActiveStoreId,
+  resolveTenantContext,
+} from './store-access';
+import { hasPermission } from './rbac';
 import type { CurrentUser } from './auth';
 
 const tenantUser: CurrentUser = {
@@ -83,4 +90,22 @@ test('outlet pilihan Super Owner global menetapkan tenant untuk konteks API', ()
     tenantId: null,
     tenant: null,
   });
+});
+
+test('filter toko membatasi staf ke membership dan Owner ke cabang miliknya', () => {
+  assert.deepEqual(getStoreAssignmentFilter({ id: 8, role: 'PETUGAS' }), {
+    users: { some: { userId: 8 } },
+  });
+  assert.deepEqual(getStoreAssignmentFilter({ id: 9, role: 'OWNER' }), {
+    ownerId: 9,
+  });
+  assert.deepEqual(getStoreAssignmentFilter({ id: 1, role: 'SUPER_OWNER' }), {});
+});
+
+test('pembayaran awal order harus memiliki izin payment.receive', async () => {
+  const washer = { ...tenantUser, role: 'WASHER' as const };
+  const petugas = { ...tenantUser, role: 'PETUGAS' as const };
+
+  assert.equal((await hasPermission(washer, 'payment.receive')).allowed, false);
+  assert.equal((await hasPermission(petugas, 'payment.receive')).allowed, true);
 });

@@ -12,6 +12,7 @@ import {
 } from '@/lib/laundry-domain';
 import type { OrderStatus } from '@/lib/laundry-domain';
 import { prisma } from '@/lib/prisma';
+import { hasPermission } from '@/lib/rbac';
 import { getAccessibleStoreIds } from '@/lib/store-access';
 import { updateOrderSchema } from '@/lib/laundry-validation';
 
@@ -150,11 +151,12 @@ export async function PATCH(
         throw new ApiError('Pembayaran yang sudah dicatat tidak dapat dihapus.', 409);
       }
 
-      if (paymentToAdd && !['SUPER_OWNER', 'OWNER', 'CASHIER'].includes(auth.user.role)) {
-        throw new ApiError('Petugas cuci tidak dapat menerima pembayaran.', 403);
-      }
       let nextPaidAmount = paidAmount;
       if (paymentToAdd) {
+        const paymentPermission = await hasPermission(auth.user, 'payment.receive');
+        if (!paymentPermission.allowed) {
+          throw new ApiError('Anda tidak memiliki izin menerima pembayaran.', 403);
+        }
         const remaining = getRemainingBalance(order.totalAmount, paidAmount);
         if (paymentToAdd.amount > remaining) {
           throw new ApiError('Pembayaran melebihi sisa tagihan.', 400);
